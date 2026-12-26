@@ -1,6 +1,6 @@
 # lau-algebraic-topology
 
-> **Algebraic topology in pure Rust** — simplicial complexes, homology, cohomology, Mayer-Vietoris, Poincaré duality, homotopy groups, CW complexes, and agent network topology analysis.
+> **Algebraic topology in pure Rust** — integer homology of finite simplicial, CW and chain complexes (computed), cohomology and Künneth from it, and clique-complex analysis of agent networks. Homotopy groups are a small lookup table, and the Mayer-Vietoris and duality helpers only do rank bookkeeping.
 
 Part of the [PLATO/LAU](https://github.com/SuperInstance) ecosystem.
 
@@ -12,12 +12,12 @@ Part of the [PLATO/LAU](https://github.com/SuperInstance) ecosystem.
 
 - **Simplicial complexes** — build, compute homology, Betti numbers, Euler characteristic
 - **Chain complexes** — boundary operators, Smith normal form over ℤ, homology computation
-- **Singular homology** — singular simplices, chains, chain maps
+- **Singular chains** — bookkeeping types; homology is that of the chain complex you give it
 - **CW complexes** — cell attachment, cellular homology
 - **Cohomology** — universal coefficient theorem, cup products, Künneth formula
-- **Mayer-Vietoris sequence** — compute homology by decomposition
-- **Poincaré duality** — verify duality for closed orientable manifolds
-- **Homotopy groups** — π₁ and higher homotopy groups for standard spaces
+- **Mayer-Vietoris** — Betti numbers of A ∪ B, given the ranks of the maps
+- **Poincaré duality** — check that a set of homology groups is consistent with it
+- **Homotopy groups** — a small table; anything else says "Unknown"
 - **Euler characteristic** — from Betti numbers or cell counts
 - **Agent network analysis** — model agent networks as simplicial complexes, detect holes and voids
 
@@ -51,7 +51,7 @@ Or in `Cargo.toml`:
 
 ```toml
 [dependencies]
-lau-algebraic-topology = "0.1"
+lau-algebraic-topology = "0.2"
 ```
 
 Requires **Rust 2021 edition**. Dependencies: `serde`, `nalgebra`.
@@ -66,8 +66,8 @@ Requires **Rust 2021 edition**. Dependencies: `serde`, `nalgebra`.
 use lau_algebraic_topology::simplicial::*;
 
 let mut k = SimplicialComplex::new("my complex");
-k.add_simplex(&[0, 1, 2]); // triangle with all faces
-k.add_simplex(&[1, 2, 3]); // adjacent triangle
+k.add_simplex(&[0, 1, 2]).unwrap(); // triangle with all faces
+k.add_simplex(&[1, 2, 3]).unwrap(); // adjacent triangle
 
 // How many simplices?
 println!("Vertices: {}", k.num_vertices());  // 4
@@ -79,18 +79,20 @@ println!("Dimension: {}", k.dimension());     // 2
 ### Compute Homology
 
 ```rust
+use lau_algebraic_topology::simplicial::*;
+
 // Pre-built circle S¹
 let s1 = circle();
-let h0 = s1.homology(0); // H₀ = Z (connected)
-let h1 = s1.homology(1); // H₁ = Z (one loop)
-let h2 = s1.homology(2); // H₂ = 0
+let h0 = s1.homology(0).unwrap(); // H₀ = Z (connected)
+let h1 = s1.homology(1).unwrap(); // H₁ = Z (one loop)
+let h2 = s1.homology(2).unwrap(); // H₂ = 0
 
 assert_eq!(h0.free_rank, 1);
 assert_eq!(h1.free_rank, 1);
 assert!(h2.is_trivial());
 
 // Betti numbers: [1, 1]
-let betti = s1.betti_numbers();
+let betti = s1.betti_numbers().unwrap();
 println!("Betti numbers: {:?}", betti);
 ```
 
@@ -111,7 +113,7 @@ net.connect("Carol", "Dave");
 net.connect("Dave", "Alice");
 // Square: one 1D hole
 
-let analysis = net.analyze();
+let analysis = net.analyze().unwrap();
 println!("{}", analysis);
 // Agents: 4, Connections: 4
 // Connected: yes
@@ -130,7 +132,7 @@ let t2 = torus();             // Torus T²
 let rp2 = rp2();              // Real projective plane
 let kb = klein_bottle();      // Klein bottle
 let mob = mobius_strip();     // Möbius strip
-let s3 = sphere_n(3);         // 3-sphere
+let s3 = sphere_n(3).unwrap(); // 3-sphere
 let pt = point();             // Single point
 let d2 = disk();              // 2-disk (contractible)
 ```
@@ -142,16 +144,16 @@ use lau_algebraic_topology::cw_complex::*;
 
 // S¹: one 0-cell, one 1-cell
 let s1_cw = cw_s1();
-assert_eq!(s1_cw.homology(1).free_rank, 1);
+assert_eq!(s1_cw.homology(1).unwrap().free_rank, 1);
 
 // RP²: one cell per dimension 0,1,2
 let rp2_cw = cw_rp2();
-let h1 = rp2_cw.homology(1);
+let h1 = rp2_cw.homology(1).unwrap();
 assert_eq!(h1.torsion, vec![2]); // H₁(RP²) = Z/2
 
 // Torus CW: 1 vertex, 2 edges, 1 face
 let t2_cw = cw_torus();
-assert_eq!(t2_cw.homology(1).free_rank, 2); // H₁(T²) = Z²
+assert_eq!(t2_cw.homology(1).unwrap().free_rank, 2); // H₁(T²) = Z²
 ```
 
 ### Euler Characteristic
@@ -159,13 +161,13 @@ assert_eq!(t2_cw.homology(1).free_rank, 2); // H₁(T²) = Z²
 ```rust
 use lau_algebraic_topology::euler::*;
 
-let info = EulerInfo::sphere(2);
+let info = EulerInfo::sphere(2).unwrap();
 assert_eq!(info.euler, 2);  // χ(S²) = 2
 
-let info = EulerInfo::torus(2);
+let info = EulerInfo::torus(2).unwrap();
 assert_eq!(info.euler, 0);  // χ(T²) = 0
 
-let info = EulerInfo::cpn(2);
+let info = EulerInfo::cpn(2).unwrap();
 assert_eq!(info.euler, 3);  // χ(CP²) = 3
 
 // Euler from Betti numbers: χ = β₀ - β₁ + β₂ - ...
@@ -213,18 +215,18 @@ A simplicial complex: a set of simplices closed under taking faces.
 | Method | Description |
 |---|---|
 | `new(name)` | Create empty complex |
-| `add_simplex(&[v0, v1, ...])` | Add simplex and all faces |
+| `add_simplex(&[v0, v1, ...])` | Add simplex and all faces; `Err` past 12 vertices or 2000 per dimension |
 | `num_simplices(dim)` | Count simplices of given dimension |
 | `simplices_of_dim(dim)` | Get sorted list of simplices |
 | `dimension()` | Highest dimension |
 | `num_vertices()` / `num_edges()` | Convenience counts |
 | `chain_complex()` | Build the chain complex |
-| `homology(n)` | Compute Hₙ |
+| `homology(n)` | Compute Hₙ (`Result`) |
 | `all_homology()` | All homology groups up to dimension |
 | `betti_numbers()` | Betti numbers [β₀, β₁, ...] |
 | `euler_characteristic()` | χ = Σ(-1)ⁿ · |simplicesₙ| |
 
-**Pre-built spaces:** `circle()`, `sphere_2()`, `sphere_n(n)`, `torus()`, `rp2()`, `klein_bottle()`, `mobius_strip()`, `point()`, `interval()`, `disk()`.
+**Pre-built spaces:** `circle()`, `sphere_2()`, `sphere_n(n)` (n < 11), `torus()`, `rp2()`, `klein_bottle()`, `mobius_strip()`, `point()`, `interval()`, `disk()`.
 
 ### `chain_complex` Module
 
@@ -241,7 +243,7 @@ A chain complex over ℤ with boundary matrices.
 | `homology(n)` | Hₙ = ker(dₙ) / im(dₙ₊₁) |
 | `all_homology(max_n)` | All groups up to max_n |
 | `betti_numbers(max_n)` | Free ranks |
-| `is_valid()` | Check dₖ ∘ dₖ₊₁ = 0 |
+| `is_valid()` | Shapes match the ranks and dₖ ∘ dₖ₊₁ = 0 |
 
 #### `HomologyGroup`
 Hₙ = ℤ^r ⊕ ℤ/t₁ ⊕ ℤ/t₂ ⊕ ...
@@ -307,23 +309,22 @@ Formal ℤ-linear combination of singular simplices.
 | `scale(n)` | Multiply by integer |
 
 #### `ChainMap`
-A chain map between chain complexes, inducing maps on homology.
+A list of matrices. Induced maps on homology are not computed.
 
 ### `mayer_vietoris` Module
 
 | Function | Description |
 |---|---|
-| `mayer_vietoris_homology(&hA, &hB, &hA∩B, max_dim)` | H(X) from H(A), H(B), H(A∩B) via exact sequence |
-| `sphere_homology_mv(n)` | H(Sⁿ) via recursive Mayer-Vietoris |
+| `mayer_vietoris_homology(&hA, &hB, &hA∩B, &map_ranks, max_dim)` | Betti numbers of A ∪ B; `map_ranks[n]` is the rank of Hₙ(A∩B) → Hₙ(A) ⊕ Hₙ(B). Torsion is not determined |
+| `sphere_homology_mv(n)` | H(Sⁿ), the known answer |
 | `wedge_s1_s1_homology()` | H(S¹ ∨ S¹) example |
 
 ### `poincare` Module
 
 | Function | Description |
 |---|---|
-| `check_poincare_duality(&homology, n)` | Verify Hᵏ ≅ Hₙ₋ₖ for all k |
+| `check_poincare_duality(&homology, n)` | Compare ranks and torsion of Hᵏ and Hₙ₋ₖ; every degree must be given. This does not prove the space is a manifold |
 | `verify_poincare_s2()` / `_s3()` / `_sn(n)` / `_torus()` | Pre-built verifications |
-| `intersection_form(betti_2k)` | Intersection form of a 4k-manifold |
 
 ### `homotopy` Module
 
@@ -332,7 +333,7 @@ A chain map between chain complexes, inducing maps on homology.
 | `pi1_s1()` | π₁(S¹) = ℤ |
 | `pin_s1(n)` | πₙ(S¹) = 0 for n ≥ 2 |
 | `pin_sn(n)` | πₙ(Sⁿ) = ℤ |
-| `pik_sn(k, n)` | πₖ(Sⁿ) for known cases |
+| `pik_sn(k, n)` | πₖ(Sⁿ) from a small table; `is_abelian` is `None` when unknown |
 | `pi1_space(name)` | π₁ of named spaces |
 
 #### `FundamentalGroup`
@@ -368,10 +369,11 @@ Model agent interactions as a simplicial complex.
 | `new()` | Empty network |
 | `add_agent(id)` | Add vertex |
 | `connect(from, to)` | Add edge |
-| `adjacency_matrix()` | n×n adjacency matrix |
+| `adjacency_matrix()` | n×n adjacency matrix (`Result`) |
+| `unknown_endpoints()` | Connections naming an id that is not an agent |
 | `connected_components()` | Union-find components |
 | `num_components()` | Count |
-| `network_homology(max_dim)` | Homology via clique complex |
+| `network_homology(max_dim)` | Homology via clique complex (`Result`) |
 | `analyze()` | Full `NetworkAnalysis` |
 
 #### `NetworkAnalysis`
@@ -392,7 +394,7 @@ Model agent interactions as a simplicial complex.
 
 ### Homology via Smith Normal Form
 
-```
+```text
 Chain complex: ... → Cₙ₊₁ --dₙ₊₁--> Cₙ --dₙ--> Cₙ₋₁ → ...
                               ↑              ↑
                           boundary map    boundary map
@@ -412,7 +414,7 @@ Computation:
 
 The boundary of an n-simplex [v₀, v₁, ..., vₙ]:
 
-```
+```text
 ∂[v₀, ..., vₙ] = Σᵢ₌₀ⁿ (-1)ⁱ [v₀, ..., v̂ᵢ, ..., vₙ]
 ```
 
@@ -420,7 +422,7 @@ where v̂ᵢ means "omit vertex i". This satisfies ∂² = 0.
 
 ### Network → Simplicial Complex (Clique Complex)
 
-```
+```text
 For a graph G = (V, E):
   0-simplices: all vertices
   1-simplices: all edges
@@ -436,26 +438,27 @@ Adding a diagonal fills the hole: β₁ = 0.
 
 If X = A ∪ B, the long exact sequence:
 
-```
+```text
 ... → Hₙ(A∩B) → Hₙ(A) ⊕ Hₙ(B) → Hₙ(X) → Hₙ₋₁(A∩B) → ...
 ```
 
-From exactness, the rank formula:
+From exactness, with rₙ the rank of the map Hₙ(A∩B) → Hₙ(A) ⊕ Hₙ(B):
 
+```text
+rank Hₙ(X) = rank Hₙ(A) + rank Hₙ(B) - rₙ + rank Hₙ₋₁(A∩B) - rₙ₋₁
 ```
-rank(Hₙ(X)) = rank(Hₙ(A)) + rank(Hₙ(B)) - rank(Hₙ(A∩B))
-             + rank(Hₙ₋₁(A∩B)) - rank(Hₙ₋₁(A)) - rank(Hₙ₋₁(B))
-```
+
+The ranks of the groups alone do not fix the answer.
 
 ### Poincaré Duality
 
 For a closed orientable n-manifold M:
 
-```
+```text
 Hᵏ(M; ℤ) ≅ Hₙ₋ₖ(M; ℤ)   for all k
 ```
 
-Verified by computing cohomology via the universal coefficient theorem and checking rank equality.
+The check computes cohomology by the universal coefficient theorem and compares ranks and torsion. Passing it does not prove that a space is a manifold.
 
 ---
 

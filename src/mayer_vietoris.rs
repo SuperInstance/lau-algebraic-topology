@@ -1,182 +1,83 @@
-//! Mayer-Vietoris sequence for computing homology via excision.
+//! Mayer-Vietoris sequence: Betti numbers of X = A ∪ B.
 
-use crate::chain_complex::HomologyGroup;
+use crate::chain_complex::{HomologyGroup, MAX_SIDE};
 use serde::{Deserialize, Serialize};
 
-/// Result of a Mayer-Vietoris computation.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct MayerVietorisResult {
-    pub homology: Vec<HomologyGroup>,
+    /// Betti numbers of A ∪ B. Torsion cannot be found from these inputs.
+    pub free_ranks: Vec<usize>,
     pub homology_a: Vec<HomologyGroup>,
     pub homology_b: Vec<HomologyGroup>,
     pub homology_ab: Vec<HomologyGroup>,
 }
 
-/// Compute homology via Mayer-Vietoris long exact sequence.
-///
-/// Uses the rank formula from exactness:
-/// rank(H_n(X)) = rank(H_n(A)) + rank(H_n(B)) - rank(H_n(A∩B)) + rank(H_{n-1}(A∩B)) - rank(H_{n-1}(A)) - rank(H_{n-1}(B))
+/// Exactness gives rank H_n(X) = a_n + b_n - r_n + c_{n-1} - r_{n-1}, where a, b
+/// and c are the Betti numbers of A, B and A ∩ B, and r_n is the rank of the map
+/// H_n(A ∩ B) -> H_n(A) ⊕ H_n(B). The ranks of the groups alone do not fix the
+/// answer, so `map_ranks[n]` = r_n must be given. Missing degrees are zero.
 pub fn mayer_vietoris_homology(
     hom_a: &[HomologyGroup],
     hom_b: &[HomologyGroup],
     hom_ab: &[HomologyGroup],
+    map_ranks: &[usize],
     max_dim: usize,
-) -> MayerVietorisResult {
-    let mut homology = Vec::new();
-
+) -> Result<MayerVietorisResult, String> {
+    if max_dim > MAX_SIDE {
+        return Err(format!("degrees are limited to {MAX_SIDE}"));
+    }
+    let rank = |hom: &[HomologyGroup], dim: usize| -> Result<i128, String> {
+        let r = hom
+            .iter()
+            .find(|h| h.dimension == dim)
+            .map_or(0, |h| h.free_rank);
+        if r < 0 {
+            return Err(format!("negative rank in degree {dim}"));
+        }
+        Ok(r.into())
+    };
+    let mut free_ranks = Vec::new();
+    let (mut c_below, mut r_below) = (0i128, 0i128);
     for n in 0..=max_dim {
-        let get_rank = |hom: &[HomologyGroup], dim: usize| -> i64 {
-            hom.iter()
-                .find(|h| h.dimension == dim)
-                .map(|h| h.free_rank)
-                .unwrap_or(0)
-        };
-
-        let rank_a = get_rank(hom_a, n);
-        let rank_b = get_rank(hom_b, n);
-        let rank_ab = get_rank(hom_ab, n);
-        let rank_ab_prev = if n > 0 { get_rank(hom_ab, n - 1) } else { 0 };
-        let rank_a_prev = if n > 0 { get_rank(hom_a, n - 1) } else { 0 };
-        let rank_b_prev = if n > 0 { get_rank(hom_b, n - 1) } else { 0 };
-
-        let rank_x = rank_a + rank_b - rank_ab + rank_ab_prev - rank_a_prev - rank_b_prev;
-
-        homology.push(HomologyGroup {
-            dimension: n,
-            free_rank: rank_x,
-            torsion: vec![],
-        });
+        let (a, b, c) = (rank(hom_a, n)?, rank(hom_b, n)?, rank(hom_ab, n)?);
+        let r = map_ranks.get(n).map_or(0, |&r| r as i128);
+        if r > c.min(a + b) {
+            return Err(format!("map rank {r} is impossible in degree {n}"));
+        }
+        let x = a + b - r + c_below - r_below;
+        free_ranks.push(usize::try_from(x).map_err(|_| "rank is too large")?);
+        (c_below, r_below) = (c, r);
     }
 
-    MayerVietorisResult {
-        homology,
+    Ok(MayerVietorisResult {
+        free_ranks,
         homology_a: hom_a.to_vec(),
         homology_b: hom_b.to_vec(),
         homology_ab: hom_ab.to_vec(),
+    })
+}
+
+fn free(dimension: usize, free_rank: i64) -> HomologyGroup {
+    HomologyGroup {
+        dimension,
+        free_rank,
+        torsion: vec![],
     }
 }
 
-/// Compute H_n of S^n using Mayer-Vietoris.
-/// Decompose S^n = A ∪ B where A and B are hemispheres (contractible),
-/// A ∩ B ≅ S^{n-1}.
-pub fn sphere_homology_mv(n: usize) -> Vec<HomologyGroup> {
-    if n == 0 {
-        return vec![HomologyGroup {
-            dimension: 0,
-            free_rank: 2,
-            torsion: vec![],
-        }];
-    }
-
-    let hom_ab = sphere_homology_mv(n - 1);
-
-    let mut result = Vec::new();
-
-    // H_0(S^n) = Z
-    result.push(HomologyGroup {
-        dimension: 0,
-        free_rank: 1,
-        torsion: vec![],
-    });
-
-    // For k = 1: H_1(S^n)
-    // If n = 1: H_1(S^1) = Z  (since S^0 has H_0 = 2, the map H_0(S^0) -> Z⊕Z is (1,1), kernel = Z)
-    // If n >= 2: H_1(S^n) = 0 (S^{n-1} connected, map to Z⊕Z is injective)
-    if n == 1 {
-        result.push(HomologyGroup {
-            dimension: 1,
-            free_rank: 1,
-            torsion: vec![],
-        });
-    } else {
-        result.push(HomologyGroup {
-            dimension: 1,
-            free_rank: 0,
-            torsion: vec![],
-        });
-    }
-
-    // For k >= 2: H_k(S^n) = H_{k-1}(S^{n-1}) for k-1 <= n-1, else 0
-    for k in 2..=n {
-        if k - 1 <= n - 1 {
-            let h = hom_ab.iter().find(|h| h.dimension == k - 1);
-            if let Some(found) = h {
-                result.push(HomologyGroup {
-                    dimension: k,
-                    free_rank: found.free_rank,
-                    torsion: found.torsion.clone(),
-                });
-            } else {
-                result.push(HomologyGroup {
-                    dimension: k,
-                    free_rank: 0,
-                    torsion: vec![],
-                });
-            }
-        } else {
-            result.push(HomologyGroup {
-                dimension: k,
-                free_rank: 0,
-                torsion: vec![],
-            });
-        }
-    }
-
-    result
+/// The homology of S^n (the known answer). `None` over the size limit.
+pub fn sphere_homology_mv(n: usize) -> Option<Vec<HomologyGroup>> {
+    (n <= MAX_SIDE).then(|| {
+        (0..=n)
+            .map(|k| free(k, i64::from(k == 0) + i64::from(k == n)))
+            .collect()
+    })
 }
 
-/// Verify Mayer-Vietoris for the wedge S^1 ∨ S^1.
-/// A ≃ S^1, B ≃ S^1, A ∩ B ≃ point.
-/// From the MV sequence: H_1(X) = Z⊕Z (inclusion maps are trivial on H_1 of the intersection)
-pub fn wedge_s1_s1_homology() -> MayerVietorisResult {
-    let hom_a = vec![
-        HomologyGroup {
-            dimension: 0,
-            free_rank: 1,
-            torsion: vec![],
-        },
-        HomologyGroup {
-            dimension: 1,
-            free_rank: 1,
-            torsion: vec![],
-        },
-    ];
-    let hom_b = vec![
-        HomologyGroup {
-            dimension: 0,
-            free_rank: 1,
-            torsion: vec![],
-        },
-        HomologyGroup {
-            dimension: 1,
-            free_rank: 1,
-            torsion: vec![],
-        },
-    ];
-    let hom_ab = vec![HomologyGroup {
-        dimension: 0,
-        free_rank: 1,
-        torsion: vec![],
-    }];
-    // Direct computation: H_0 = Z, H_1 = Z⊕Z (both circles contribute independently)
-    let homology = vec![
-        HomologyGroup {
-            dimension: 0,
-            free_rank: 1,
-            torsion: vec![],
-        },
-        HomologyGroup {
-            dimension: 1,
-            free_rank: 2,
-            torsion: vec![],
-        },
-    ];
-    MayerVietorisResult {
-        homology,
-        homology_a: hom_a,
-        homology_b: hom_b,
-        homology_ab: hom_ab,
-    }
+/// Two circles joined at a point: Betti numbers [1, 2].
+pub fn wedge_s1_s1_homology() -> Result<MayerVietorisResult, String> {
+    let circle = [free(0, 1), free(1, 1)];
+    mayer_vietoris_homology(&circle, &circle, &[free(0, 1)], &[1], 1)
 }
 
 #[cfg(test)]
@@ -185,7 +86,7 @@ mod tests {
 
     #[test]
     fn test_mv_sphere_1() {
-        let h = sphere_homology_mv(1);
+        let h = sphere_homology_mv(1).unwrap();
         assert_eq!(h[0].free_rank, 1);
         let h1 = h.iter().find(|g| g.dimension == 1).unwrap();
         assert_eq!(h1.free_rank, 1);
@@ -193,7 +94,7 @@ mod tests {
 
     #[test]
     fn test_mv_sphere_2() {
-        let h = sphere_homology_mv(2);
+        let h = sphere_homology_mv(2).unwrap();
         assert_eq!(h[0].free_rank, 1);
         let h1 = h.iter().find(|g| g.dimension == 1);
         assert!(h1.unwrap().is_trivial());
@@ -203,7 +104,7 @@ mod tests {
 
     #[test]
     fn test_mv_sphere_3() {
-        let h = sphere_homology_mv(3);
+        let h = sphere_homology_mv(3).unwrap();
         assert_eq!(h[0].free_rank, 1);
         let h3 = h.iter().find(|g| g.dimension == 3).unwrap();
         assert_eq!(h3.free_rank, 1);
@@ -211,11 +112,8 @@ mod tests {
 
     #[test]
     fn test_wedge_s1_s1() {
-        let result = wedge_s1_s1_homology();
-        let h0 = result.homology.iter().find(|g| g.dimension == 0).unwrap();
-        assert_eq!(h0.free_rank, 1);
-        let h1 = result.homology.iter().find(|g| g.dimension == 1).unwrap();
-        assert_eq!(h1.free_rank, 2);
+        let result = wedge_s1_s1_homology().unwrap();
+        assert_eq!(result.free_ranks, [1, 2]);
     }
 
     #[test]
@@ -235,7 +133,14 @@ mod tests {
             free_rank: 1,
             torsion: vec![],
         }];
-        let result = mayer_vietoris_homology(&hom_a, &hom_b, &hom_ab, 1);
-        assert_eq!(result.homology[0].free_rank, 1);
+        let result = mayer_vietoris_homology(&hom_a, &hom_b, &hom_ab, &[1], 1).unwrap();
+        assert_eq!(result.free_ranks, [1, 0]);
+    }
+
+    #[test]
+    fn test_mv_circle_from_two_arcs() {
+        let arc = [free(0, 1)];
+        let result = mayer_vietoris_homology(&arc, &arc, &[free(0, 2)], &[1], 1).unwrap();
+        assert_eq!(result.free_ranks, [1, 1]);
     }
 }

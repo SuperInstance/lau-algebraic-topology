@@ -25,3 +25,8 @@ pub use network::*;
 pub use poincare::*;
 pub use simplicial::*;
 pub use singular::*;
+
+/// Compiles and runs the examples in the README.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;

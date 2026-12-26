@@ -1,6 +1,6 @@
 //! Singular homology: singular simplices and chain maps.
 
-use crate::chain_complex::{ChainComplex, HomologyGroup};
+use crate::chain_complex::{ChainComplex, HomologyGroup, MAX_SIDE};
 use nalgebra::DMatrix;
 use serde::{Deserialize, Serialize};
 
@@ -27,14 +27,18 @@ impl SingularSimplex {
     }
 
     /// The i-th face map: returns the face with vertex i removed.
-    pub fn face(&self, i: usize) -> SingularSimplex {
+    /// `None` if there is no vertex `i`.
+    pub fn face(&self, i: usize) -> Option<SingularSimplex> {
+        if i >= self.vertices.len() {
+            return None;
+        }
         let mut verts = self.vertices.clone();
         verts.remove(i);
-        SingularSimplex::new(
+        Some(SingularSimplex::new(
             self.dimension.saturating_sub(1),
             &format!("∂_{}({})", i, self.label),
             verts,
-        )
+        ))
     }
 }
 
@@ -49,37 +53,47 @@ pub struct SingularChain {
 
 impl SingularChain {
     /// Create a zero chain of given dimension with n generators.
-    pub fn zero(dimension: usize, n: usize) -> Self {
-        SingularChain {
+    /// `None` if `n` is over the size limit.
+    pub fn zero(dimension: usize, n: usize) -> Option<Self> {
+        (n <= MAX_SIDE).then(|| SingularChain {
             dimension,
             coefficients: vec![0; n],
-        }
+        })
     }
 
     /// Add two chains.
-    pub fn add(&self, other: &SingularChain) -> SingularChain {
-        let coeffs: Vec<i64> = self
+    /// `None` if the chains differ in degree or length, or on overflow.
+    pub fn add(&self, other: &SingularChain) -> Option<SingularChain> {
+        if self.dimension != other.dimension || self.coefficients.len() != other.coefficients.len()
+        {
+            return None;
+        }
+        let coefficients = self
             .coefficients
             .iter()
-            .zip(other.coefficients.iter())
-            .map(|(&a, &b)| a + b)
-            .collect();
-        SingularChain {
+            .zip(&other.coefficients)
+            .map(|(&a, &b)| a.checked_add(b))
+            .collect::<Option<_>>()?;
+        Some(SingularChain {
             dimension: self.dimension,
-            coefficients: coeffs,
-        }
+            coefficients,
+        })
     }
 
-    /// Scale by integer.
-    pub fn scale(&self, n: i64) -> SingularChain {
-        SingularChain {
+    /// `None` on overflow.
+    pub fn scale(&self, n: i64) -> Option<SingularChain> {
+        let coefficients = self
+            .coefficients
+            .iter()
+            .map(|&c| c.checked_mul(n))
+            .collect::<Option<_>>()?;
+        Some(SingularChain {
             dimension: self.dimension,
-            coefficients: self.coefficients.iter().map(|&c| c * n).collect(),
-        }
+            coefficients,
+        })
     }
 }
 
-/// A singular chain complex for a space represented abstractly.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SingularChainComplex {
     /// The underlying chain complex.
@@ -95,12 +109,12 @@ impl SingularChainComplex {
     }
 
     /// Compute H_n.
-    pub fn homology(&self, n: usize) -> HomologyGroup {
+    pub fn homology(&self, n: usize) -> Result<HomologyGroup, String> {
         self.complex.homology(n)
     }
 
     /// Compute all homology groups.
-    pub fn all_homology(&self, max_n: usize) -> Vec<HomologyGroup> {
+    pub fn all_homology(&self, max_n: usize) -> Result<Vec<HomologyGroup>, String> {
         self.complex.all_homology(max_n)
     }
 }
@@ -117,18 +131,14 @@ impl ChainMap {
     pub fn new(maps: Vec<DMatrix<i64>>) -> Self {
         ChainMap { maps }
     }
-
-    /// The induced map on homology H_n.
-    /// For simplicity, we compute this as a matrix acting on representatives.
-    pub fn induced_homology_matrix(&self, _n: usize) -> Option<DMatrix<i64>> {
-        // This is a simplified version
-        self.maps.first().cloned()
-    }
 }
 
 /// Build a singular chain complex equivalent to a simplicial one.
 /// For testing, we just delegate to the simplicial computation.
-pub fn singular_homology_of_space(complex: &ChainComplex, n: usize) -> HomologyGroup {
+pub fn singular_homology_of_space(
+    complex: &ChainComplex,
+    n: usize,
+) -> Result<HomologyGroup, String> {
     complex.homology(n)
 }
 
@@ -140,9 +150,9 @@ mod tests {
     #[test]
     fn test_singular_simplex_face() {
         let sigma = SingularSimplex::new(2, "σ", vec![0, 1, 2]);
-        let f0 = sigma.face(0);
+        let f0 = sigma.face(0).unwrap();
         assert_eq!(f0.vertices, vec![1, 2]);
-        let f1 = sigma.face(1);
+        let f1 = sigma.face(1).unwrap();
         assert_eq!(f1.vertices, vec![0, 2]);
     }
 
@@ -156,7 +166,7 @@ mod tests {
             dimension: 1,
             coefficients: vec![4, 5, 6],
         };
-        let c = a.add(&b);
+        let c = a.add(&b).unwrap();
         assert_eq!(c.coefficients, vec![5, 7, 9]);
     }
 
@@ -164,9 +174,9 @@ mod tests {
     fn test_singular_homology_circle() {
         let s1 = simplicial::circle();
         let cc = s1.chain_complex();
-        let h0 = singular_homology_of_space(&cc, 0);
+        let h0 = singular_homology_of_space(&cc, 0).unwrap();
         assert_eq!(h0.free_rank, 1);
-        let h1 = singular_homology_of_space(&cc, 1);
+        let h1 = singular_homology_of_space(&cc, 1).unwrap();
         assert_eq!(h1.free_rank, 1);
     }
 
@@ -182,7 +192,7 @@ mod tests {
                 vec![],
             ],
         );
-        let h0 = scc.homology(0);
+        let h0 = scc.homology(0).unwrap();
         assert_eq!(h0.free_rank, 1);
     }
 }

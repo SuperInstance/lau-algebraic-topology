@@ -1,10 +1,9 @@
 //! Agent network topology analysis using algebraic topology.
 
-use crate::chain_complex::{ChainComplex, HomologyGroup};
-use crate::euler::euler_from_betti;
+use crate::chain_complex::{ChainComplex, HomologyGroup, MAX_SIDE};
 use nalgebra::DMatrix;
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 
 /// An agent in the network.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -37,6 +36,12 @@ pub struct AgentNetwork {
     pub bidirectional: bool,
 }
 
+impl Default for AgentNetwork {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl AgentNetwork {
     /// Create a new empty network.
     pub fn new() -> Self {
@@ -48,6 +53,7 @@ impl AgentNetwork {
     }
 
     /// Add an agent.
+    /// Adding an id twice keeps one agent: every analysis merges equal ids.
     pub fn add_agent(&mut self, id: &str) {
         self.agents.push(Agent {
             id: id.to_string(),
@@ -65,15 +71,36 @@ impl AgentNetwork {
     }
 
     /// Build the adjacency matrix.
-    pub fn adjacency_matrix(&self) -> DMatrix<f64> {
-        let n = self.agents.len();
-        let mut mat = DMatrix::zeros(n, n);
-        let idx: HashMap<&str, usize> = self
-            .agents
+    /// The distinct ids in the order first added, and their positions.
+    fn index(&self) -> (Vec<&str>, HashMap<&str, usize>) {
+        let mut ids = Vec::new();
+        let mut idx = HashMap::new();
+        for a in &self.agents {
+            idx.entry(a.id.as_str()).or_insert_with(|| {
+                ids.push(a.id.as_str());
+                ids.len() - 1
+            });
+        }
+        (ids, idx)
+    }
+
+    /// Connections that name an id which is not an agent. They take no part
+    /// in components or homology.
+    pub fn unknown_endpoints(&self) -> Vec<&Connection> {
+        let (_, idx) = self.index();
+        self.connections
             .iter()
-            .enumerate()
-            .map(|(i, a)| (a.id.as_str(), i))
-            .collect();
+            .filter(|c| !idx.contains_key(c.from.as_str()) || !idx.contains_key(c.to.as_str()))
+            .collect()
+    }
+
+    pub fn adjacency_matrix(&self) -> Result<DMatrix<f64>, String> {
+        let (ids, idx) = self.index();
+        let n = ids.len();
+        if n > MAX_SIDE {
+            return Err(format!("{n} agents is over the limit of {MAX_SIDE}"));
+        }
+        let mut mat = DMatrix::zeros(n, n);
 
         for conn in &self.connections {
             if let (Some(&i), Some(&j)) = (idx.get(conn.from.as_str()), idx.get(conn.to.as_str())) {
@@ -83,53 +110,45 @@ impl AgentNetwork {
                 }
             }
         }
-        mat
+        Ok(mat)
     }
 
     /// Compute connected components.
+    /// Components, ignoring the direction of connections.
     pub fn connected_components(&self) -> Vec<Vec<String>> {
-        let n = self.agents.len();
-        let mut parent: Vec<usize> = (0..n).collect();
-        let idx: HashMap<&str, usize> = self
-            .agents
-            .iter()
-            .enumerate()
-            .map(|(i, a)| (a.id.as_str(), i))
-            .collect();
+        let (ids, idx) = self.index();
+        let mut parent: Vec<usize> = (0..ids.len()).collect();
 
-        fn find(parent: &mut Vec<usize>, i: usize) -> usize {
-            if parent[i] != i {
-                parent[i] = find(parent, parent[i]);
+        // Iterative, with path halving.
+        fn find(parent: &mut [usize], mut i: usize) -> usize {
+            while parent[i] != i {
+                parent[i] = parent[parent[i]];
+                i = parent[i];
             }
-            parent[i]
+            i
         }
 
         for conn in &self.connections {
             if let (Some(&i), Some(&j)) = (idx.get(conn.from.as_str()), idx.get(conn.to.as_str())) {
                 let ri = find(&mut parent, i);
                 let rj = find(&mut parent, j);
-                if ri != rj {
-                    parent[ri] = rj;
-                }
-                if self.bidirectional {
-                    let ri2 = find(&mut parent, i);
-                    let rj2 = find(&mut parent, j);
-                    if ri2 != rj2 {
-                        parent[ri2] = rj2;
-                    }
-                }
+                parent[ri] = rj;
             }
         }
 
-        let mut components: HashMap<usize, Vec<String>> = HashMap::new();
-        for (i, agent) in self.agents.iter().enumerate() {
+        let mut slot = vec![usize::MAX; ids.len()];
+        let mut components: Vec<Vec<String>> = Vec::new();
+        for (i, id) in ids.iter().enumerate() {
             let root = find(&mut parent, i);
-            components.entry(root).or_default().push(agent.id.clone());
+            if slot[root] == usize::MAX {
+                slot[root] = components.len();
+                components.push(Vec::new());
+            }
+            components[slot[root]].push(id.to_string());
         }
-        components.into_values().collect()
+        components
     }
 
-    /// Number of connected components.
     pub fn num_components(&self) -> usize {
         self.connected_components().len()
     }
@@ -141,130 +160,99 @@ impl AgentNetwork {
 
     /// Compute the homology of the network (viewed as a simplicial complex).
     /// We build a Vietoris-Rips complex with parameter r.
-    pub fn network_homology(&self, max_dim: usize) -> Vec<HomologyGroup> {
-        let n = self.agents.len();
-        if n == 0 {
-            return vec![];
+    /// Every clique of the connection graph, by size, up to `max_size`
+    /// vertices. Self-connections are ignored.
+    fn cliques(&self, max_size: usize) -> Result<Vec<Vec<Vec<usize>>>, String> {
+        let (ids, idx) = self.index();
+        let too_big = || format!("over {MAX_SIDE} agents or cliques of one size");
+        if ids.len() > MAX_SIDE {
+            return Err(too_big());
         }
-
-        // Build adjacency as a simplicial complex
-        // 0-simplices: agents
-        // 1-simplices: connections
-        // Higher simplices: cliques in the connection graph
-
-        let idx: HashMap<&str, usize> = self
-            .agents
-            .iter()
-            .enumerate()
-            .map(|(i, a)| (a.id.as_str(), i))
-            .collect();
-
-        let mut adj: HashSet<(usize, usize)> = HashSet::new();
+        let mut later: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); ids.len()];
         for conn in &self.connections {
             if let (Some(&i), Some(&j)) = (idx.get(conn.from.as_str()), idx.get(conn.to.as_str())) {
-                adj.insert((i.min(j), i.max(j)));
+                if i != j {
+                    later[i.min(j)].insert(i.max(j));
+                }
             }
         }
-
-        // Build simplices by dimension
-        let mut simplices: Vec<HashSet<Vec<usize>>> = Vec::new();
-
-        // 0-simplices
-        let mut s0 = HashSet::new();
-        for i in 0..n {
-            s0.insert(vec![i]);
-        }
-        simplices.push(s0);
-
-        // 1-simplices
-        let mut s1 = HashSet::new();
-        for &(i, j) in &adj {
-            s1.insert(vec![i, j]);
-        }
-        simplices.push(s1);
-
-        // Higher simplices: find cliques
-        for dim in 2..=max_dim {
-            let mut sd = HashSet::new();
-            // A (dim+1)-clique exists iff all pairs are adjacent
-            if let Some(prev) = simplices.get(dim - 1) {
-                for simplex in prev {
-                    // Try extending by each vertex
-                    for v in 0..n {
-                        if simplex.contains(&v) {
-                            continue;
+        let mut levels = vec![(0..ids.len()).map(|i| vec![i]).collect::<Vec<_>>()];
+        while levels.len() < max_size {
+            let mut next = Vec::new();
+            for clique in &levels[levels.len() - 1] {
+                for &v in &later[clique[clique.len() - 1]] {
+                    if clique.iter().all(|&u| later[u].contains(&v)) {
+                        if next.len() == MAX_SIDE {
+                            return Err(too_big());
                         }
-                        // Check if v is adjacent to all vertices in simplex
-                        let all_connected =
-                            simplex.iter().all(|&u| adj.contains(&(u.min(v), u.max(v))));
-                        if all_connected {
-                            let mut new_simplex = simplex.clone();
-                            new_simplex.push(v);
-                            new_simplex.sort();
-                            if new_simplex.len() == dim + 1 {
-                                sd.insert(new_simplex);
-                            }
-                        }
+                        let mut bigger = clique.clone();
+                        bigger.push(v);
+                        next.push(bigger);
                     }
                 }
             }
-            simplices.push(sd);
-        }
-
-        // Build chain complex
-        let ranks: Vec<usize> = simplices.iter().map(|s| s.len()).collect();
-        let mut boundary_maps = Vec::new();
-
-        for d in 0..simplices.len().saturating_sub(1) {
-            let sources: Vec<_> = simplices
-                .get(d + 1)
-                .cloned()
-                .unwrap_or_default()
-                .into_iter()
-                .collect();
-            let targets: Vec<_> = simplices
-                .get(d)
-                .cloned()
-                .unwrap_or_default()
-                .into_iter()
-                .collect();
-
-            let target_idx: HashMap<Vec<usize>, usize> = targets
-                .iter()
-                .enumerate()
-                .map(|(i, s)| (s.clone(), i))
-                .collect();
-
-            let mut mat = DMatrix::zeros(targets.len(), sources.len());
-
-            for (j, simplex) in sources.iter().enumerate() {
-                for (i, _) in simplex.iter().enumerate() {
-                    let mut face: Vec<usize> = simplex.clone();
-                    face.remove(i);
-                    face.sort();
-                    if let Some(&row) = target_idx.get(&face) {
-                        mat[(row, j)] += if i % 2 == 0 { 1 } else { -1 };
-                    }
-                }
+            if next.is_empty() {
+                break;
             }
-
-            boundary_maps.push(mat);
+            levels.push(next);
         }
-
-        let cc = ChainComplex::from_ranks_and_maps(ranks, boundary_maps);
-        cc.all_homology(max_dim)
+        Ok(levels)
     }
 
-    /// Analyze the network topology.
-    pub fn analyze(&self) -> NetworkAnalysis {
+    /// Homology of the clique complex in degrees 0 to `max_dim`.
+    pub fn network_homology(&self, max_dim: usize) -> Result<Vec<HomologyGroup>, String> {
+        if max_dim > MAX_SIDE {
+            return Err(format!("degree is limited to {MAX_SIDE}"));
+        }
+        if self.agents.is_empty() {
+            return Ok(vec![]);
+        }
+        // H_max_dim needs the simplices one dimension higher.
+        let levels = self.cliques(max_dim + 2)?;
+        let ranks: Vec<usize> = levels.iter().map(Vec::len).collect();
+        let mut boundary_maps = Vec::new();
+        for pair in levels.windows(2) {
+            let target: HashMap<&[usize], usize> = pair[0]
+                .iter()
+                .enumerate()
+                .map(|(i, s)| (s.as_slice(), i))
+                .collect();
+            let mut mat = DMatrix::zeros(pair[0].len(), pair[1].len());
+            for (j, simplex) in pair[1].iter().enumerate() {
+                for i in 0..simplex.len() {
+                    let mut face = simplex.clone();
+                    face.remove(i);
+                    mat[(target[face.as_slice()], j)] = if i % 2 == 0 { 1 } else { -1 };
+                }
+            }
+            boundary_maps.push(mat);
+        }
+        ChainComplex::from_ranks_and_maps(ranks, boundary_maps).all_homology(max_dim)
+    }
+
+    /// Betti numbers up to degree 3 and the Euler characteristic of the whole
+    /// clique complex. An error if the network is over the size limits.
+    pub fn analyze(&self) -> Result<NetworkAnalysis, String> {
         let components = self.connected_components();
         let num_components = components.len();
-        let homology = self.network_homology(3);
+        let homology = self.network_homology(3)?;
         let betti: Vec<usize> = homology.iter().map(|h| h.rank()).collect();
-        let euler = euler_from_betti(&betti);
+        // Counted from cliques of every size, so higher degrees are included.
+        let euler = self
+            .cliques(usize::MAX)?
+            .iter()
+            .enumerate()
+            .map(|(d, s)| {
+                if d % 2 == 0 {
+                    s.len() as i64
+                } else {
+                    -(s.len() as i64)
+                }
+            })
+            .sum();
 
-        NetworkAnalysis {
-            num_agents: self.agents.len(),
+        Ok(NetworkAnalysis {
+            num_agents: self.index().0.len(),
             num_connections: self.connections.len(),
             num_components,
             betti_numbers: betti.clone(),
@@ -275,11 +263,10 @@ impl AgentNetwork {
             holes_1d: betti.get(1).copied().unwrap_or(0),
             voids_2d: betti.get(2).copied().unwrap_or(0),
             voids_3d: betti.get(3).copied().unwrap_or(0),
-        }
+        })
     }
 }
 
-/// Analysis of a network topology.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct NetworkAnalysis {
     /// Number of agents.
@@ -367,7 +354,7 @@ mod tests {
         net.connect("A", "B");
         net.connect("B", "C");
         net.connect("A", "C");
-        let analysis = net.analyze();
+        let analysis = net.analyze().unwrap();
         assert!(analysis.is_connected);
         // Triangle fills the hole, so β_1 = 0
         assert_eq!(analysis.holes_1d, 0);
@@ -385,7 +372,7 @@ mod tests {
         net.connect("C", "D");
         net.connect("D", "A");
         // Square has a 1D hole (no diagonal)
-        let analysis = net.analyze();
+        let analysis = net.analyze().unwrap();
         assert!(analysis.is_connected);
         assert_eq!(analysis.holes_1d, 1);
     }
@@ -403,7 +390,7 @@ mod tests {
         net.connect("D", "E");
         net.connect("E", "F");
         net.connect("D", "F");
-        let analysis = net.analyze();
+        let analysis = net.analyze().unwrap();
         assert_eq!(analysis.num_components, 2);
     }
 
@@ -421,7 +408,7 @@ mod tests {
         net.connect("B", "C");
         net.connect("B", "D");
         net.connect("C", "D");
-        let analysis = net.analyze();
+        let analysis = net.analyze().unwrap();
         assert!(analysis.is_connected);
         // K4 is a tetrahedron = S^2 boundary filled, so β_1 = 0
         assert_eq!(analysis.holes_1d, 0);
@@ -433,7 +420,7 @@ mod tests {
         net.add_agent("A");
         net.add_agent("B");
         net.connect("A", "B");
-        let analysis = net.analyze();
+        let analysis = net.analyze().unwrap();
         let display = format!("{}", analysis);
         assert!(display.contains("Agents: 2"));
     }
@@ -444,7 +431,7 @@ mod tests {
         net.add_agent("A");
         net.add_agent("B");
         net.connect("A", "B");
-        let adj = net.adjacency_matrix();
+        let adj = net.adjacency_matrix().unwrap();
         assert_eq!(adj[(0, 1)], 1.0);
         assert_eq!(adj[(1, 0)], 1.0); // bidirectional
     }

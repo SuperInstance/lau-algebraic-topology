@@ -10,143 +10,80 @@ pub struct HomotopyGroup {
     /// Dimension n.
     pub dimension: usize,
     /// Whether the group is abelian (always true for n >= 2).
-    pub is_abelian: bool,
+    /// `None` when this table does not know.
+    pub is_abelian: Option<bool>,
     /// Description of the group.
     pub description: String,
 }
 
 /// Compute π_1(S^1) = Z.
+fn group(
+    space: &str,
+    dimension: usize,
+    is_abelian: Option<bool>,
+    description: &str,
+) -> HomotopyGroup {
+    HomotopyGroup {
+        space: space.into(),
+        dimension,
+        is_abelian,
+        description: description.into(),
+    }
+}
+
+const YES: Option<bool> = Some(true);
+
 pub fn pi1_s1() -> HomotopyGroup {
-    HomotopyGroup {
-        space: "S^1".into(),
-        dimension: 1,
-        is_abelian: false,
-        description: "Z (free group on 1 generator)".into(),
-    }
+    group("S^1", 1, YES, "Z (free group on 1 generator)")
 }
 
-/// Compute π_n(S^1) = 0 for n >= 2.
 pub fn pin_s1(n: usize) -> HomotopyGroup {
-    HomotopyGroup {
-        space: "S^1".into(),
-        dimension: n,
-        is_abelian: true,
-        description: "0 (trivial)".into(),
+    match n {
+        1 => pi1_s1(),
+        _ => group("S^1", n, YES, "0 (trivial)"),
     }
 }
 
-/// Compute π_n(S^n) = Z for all n >= 1.
+/// pi_n(S^n).
 pub fn pin_sn(n: usize) -> HomotopyGroup {
-    HomotopyGroup {
-        space: format!("S^{}", n),
-        dimension: n,
-        is_abelian: n >= 2,
-        description: "Z".into(),
+    match n {
+        0 => group("S^0", 0, None, "two path components (pi_0 is a set)"),
+        _ => group(&format!("S^{n}"), n, YES, "Z"),
     }
 }
 
-/// π_k(S^n) for known cases.
+/// pi_k(S^n) from a small table. `is_abelian` is `None` and the description
+/// starts with "Unknown" outside it.
 pub fn pik_sn(k: usize, n: usize) -> HomotopyGroup {
     if k == n {
         return pin_sn(n);
     }
-    if k < n {
-        return HomotopyGroup {
-            space: format!("S^{}", n),
-            dimension: k,
-            is_abelian: k >= 2,
-            description: "0 (trivial)".into(),
-        };
-    }
-    if n == 1 && k >= 2 {
-        return pin_s1(k);
-    }
-    // Some known higher homotopy groups
+    let space = format!("S^{n}");
     match (k, n) {
-        (2, 2) => HomotopyGroup {
-            space: "S^2".into(),
-            dimension: 2,
-            is_abelian: true,
-            description: "Z".into(),
-        },
-        (3, 2) => HomotopyGroup {
-            space: "S^2".into(),
-            dimension: 3,
-            is_abelian: true,
-            description: "Z".into(),
-        },
-        (4, 2) => HomotopyGroup {
-            space: "S^2".into(),
-            dimension: 4,
-            is_abelian: true,
-            description: "Z/2".into(),
-        },
-        (3, 3) => HomotopyGroup {
-            space: "S^3".into(),
-            dimension: 3,
-            is_abelian: true,
-            description: "Z".into(),
-        },
-        (4, 3) => HomotopyGroup {
-            space: "S^3".into(),
-            dimension: 4,
-            is_abelian: true,
-            description: "Z/2".into(),
-        },
-        _ => HomotopyGroup {
-            space: format!("S^{}", n),
-            dimension: k,
-            is_abelian: true,
-            description: "Unknown / complex".into(),
-        },
+        (0, 0) => pin_sn(0),
+        (0, _) => group(&space, 0, None, "one path component"),
+        _ if k < n || n == 0 || n == 1 => group(&space, k, YES, "0 (trivial)"),
+        (3, 2) => group(&space, k, YES, "Z"),
+        (4, 2) | (4, 3) => group(&space, k, YES, "Z/2"),
+        _ => group(&space, k, None, "Unknown (not in this table)"),
     }
 }
 
-/// π_1 of common spaces.
 pub fn pi1_space(space: &str) -> HomotopyGroup {
     match space {
         "S^1" => pi1_s1(),
-        "S^n" | "S^2" | "S^3" => HomotopyGroup {
-            space: space.into(),
-            dimension: 1,
-            is_abelian: true,
-            description: "0 (simply connected)".into(),
-        },
-        "T^2" | "torus" => HomotopyGroup {
-            space: "T^2".into(),
-            dimension: 1,
-            is_abelian: false,
-            description: "Z × Z (free abelian on 2 generators)".into(),
-        },
-        "RP^2" | "RP²" => HomotopyGroup {
-            space: "RP²".into(),
-            dimension: 1,
-            is_abelian: false,
-            description: "Z/2".into(),
-        },
-        "Klein" | "Klein bottle" => HomotopyGroup {
-            space: "Klein bottle".into(),
-            dimension: 1,
-            is_abelian: false,
-            description: "Z ⋊ Z (semidirect product)".into(),
-        },
-        "pt" | "point" => HomotopyGroup {
-            space: "pt".into(),
-            dimension: 1,
-            is_abelian: true,
-            description: "0 (trivial)".into(),
-        },
-        _ => HomotopyGroup {
-            space: space.into(),
-            dimension: 1,
-            is_abelian: true,
-            description: "Unknown".into(),
-        },
+        // "S^n" means n of at least 2 here.
+        "S^n" | "S^2" | "S^3" => group(space, 1, YES, "0 (simply connected)"),
+        "T^2" | "torus" => group("T^2", 1, YES, "Z × Z (free abelian on 2 generators)"),
+        "RP^2" | "RP²" => group("RP²", 1, YES, "Z/2"),
+        "Klein" | "Klein bottle" => {
+            group("Klein bottle", 1, Some(false), "Z ⋊ Z (semidirect product)")
+        }
+        "pt" | "point" => group("pt", 1, YES, "0 (trivial)"),
+        _ => group(space, 1, None, "Unknown (not in this table)"),
     }
 }
 
-/// Compute the fundamental group π_1 from the 1-skeleton and 2-cells of a CW complex.
-/// Returns a description of the group via generators and relations.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct FundamentalGroup {
     /// Number of generators (from 1-cells).
@@ -165,7 +102,7 @@ impl FundamentalGroup {
         FundamentalGroup {
             num_generators: 1,
             relations: vec![],
-            is_abelian: false,
+            is_abelian: true,
             description: "Z (free cyclic)".into(),
         }
     }
@@ -175,7 +112,7 @@ impl FundamentalGroup {
         FundamentalGroup {
             num_generators: k,
             relations: vec![],
-            is_abelian: false,
+            is_abelian: k <= 1,
             description: format!("Free group F_{}", k),
         }
     }
@@ -195,7 +132,7 @@ impl FundamentalGroup {
         FundamentalGroup {
             num_generators: 1,
             relations: vec!["a^2".into()],
-            is_abelian: false,
+            is_abelian: true,
             description: "Z/2".into(),
         }
     }
@@ -253,7 +190,7 @@ mod tests {
     fn test_fundamental_group_rp2() {
         let fg = FundamentalGroup::of_rp2();
         assert_eq!(fg.num_generators, 1);
-        assert!(!fg.is_abelian);
+        assert!(fg.is_abelian);
     }
 
     #[test]

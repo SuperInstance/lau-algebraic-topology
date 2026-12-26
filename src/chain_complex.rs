@@ -48,9 +48,15 @@ impl ChainComplex {
     }
 
     /// Compute the Smith normal form of a matrix over Z.
-    pub fn smith_normal_form(mat: &ZMatrix) -> (ZMatrix, ZMatrix, ZMatrix) {
+    pub fn smith_normal_form(mat: &ZMatrix) -> Result<(ZMatrix, ZMatrix, ZMatrix), String> {
         let m = mat.nrows();
         let n = mat.ncols();
+        if m > MAX_SIDE || n > MAX_SIDE {
+            return Err(format!("matrix {m}x{n} is over the limit of {MAX_SIDE}"));
+        }
+        if mat.iter().any(|&x| x == i64::MIN) {
+            return Err(OVERFLOW.to_string());
+        }
         let mut s = mat.clone();
         let mut u: ZMatrix = DMatrix::identity(m, m);
         let mut v: ZMatrix = DMatrix::identity(n, n);
@@ -72,6 +78,9 @@ impl ChainComplex {
                             pivot_val = val;
                             pivot_row = i;
                             pivot_col = j;
+                        }
+                        if pivot_val.abs() == 1 {
+                            break;
                         }
                     }
                 }
@@ -109,10 +118,10 @@ impl ChainComplex {
                 // Make pivot positive
                 if s[(k, k)] < 0 {
                     for j in 0..n {
-                        s[(k, j)] = -s[(k, j)];
+                        s[(k, j)] = neg(s[(k, j)])?;
                     }
                     for j in 0..m {
-                        u[(k, j)] = -u[(k, j)];
+                        u[(k, j)] = neg(u[(k, j)])?;
                     }
                 }
 
@@ -126,12 +135,12 @@ impl ChainComplex {
                         if d == 0 {
                             continue;
                         }
-                        let q = s[(i, k)] / d;
+                        let q = s[(i, k)].checked_div(d).ok_or(OVERFLOW)?;
                         for j in 0..n {
-                            s[(i, j)] -= q * s[(k, j)];
+                            s[(i, j)] = sub_mul(s[(i, j)], q, s[(k, j)])?;
                         }
                         for j in 0..m {
-                            u[(i, j)] -= q * u[(k, j)];
+                            u[(i, j)] = sub_mul(u[(i, j)], q, u[(k, j)])?;
                         }
                         if s[(i, k)] != 0 {
                             all_divide = false;
@@ -146,12 +155,12 @@ impl ChainComplex {
                         if d == 0 {
                             continue;
                         }
-                        let q = s[(k, j)] / d;
+                        let q = s[(k, j)].checked_div(d).ok_or(OVERFLOW)?;
                         for i in 0..m {
-                            s[(i, j)] -= q * s[(i, k)];
+                            s[(i, j)] = sub_mul(s[(i, j)], q, s[(i, k)])?;
                         }
                         for i in 0..n {
-                            v[(i, j)] -= q * v[(i, k)];
+                            v[(i, j)] = sub_mul(v[(i, j)], q, v[(i, k)])?;
                         }
                         if s[(k, j)] != 0 {
                             all_divide = false;
@@ -165,13 +174,13 @@ impl ChainComplex {
                     let mut divides_all = true;
                     for i in (k + 1)..m {
                         for j in (k + 1)..n {
-                            if s[(i, j)] != 0 && s[(i, j)] % d != 0 {
+                            if s[(i, j)] != 0 && s[(i, j)].wrapping_rem(d) != 0 {
                                 // Add row i to row k to bring a non-divisible entry into row k
                                 for jj in 0..n {
-                                    s[(k, jj)] += s[(i, jj)];
+                                    s[(k, jj)] = sub_mul(s[(k, jj)], -1, s[(i, jj)])?;
                                 }
                                 for jj in 0..m {
-                                    u[(k, jj)] += u[(i, jj)];
+                                    u[(k, jj)] = sub_mul(u[(k, jj)], -1, u[(i, jj)])?;
                                 }
                                 divides_all = false;
                                 break;
@@ -193,15 +202,15 @@ impl ChainComplex {
         for k in 0..min_dim {
             if s[(k, k)] < 0 {
                 for j in 0..n {
-                    s[(k, j)] = -s[(k, j)];
+                    s[(k, j)] = neg(s[(k, j)])?;
                 }
                 for j in 0..m {
-                    u[(k, j)] = -u[(k, j)];
+                    u[(k, j)] = neg(u[(k, j)])?;
                 }
             }
         }
 
-        (u, s, v)
+        Ok((u, s, v))
     }
 
     /// Get diagonal entries from a possibly non-square matrix.
@@ -211,103 +220,127 @@ impl ChainComplex {
     }
 
     /// Compute dimension of kernel of a matrix over Z.
-    pub fn kernel_dimension(mat: &ZMatrix) -> usize {
-        let (_, s, _) = Self::smith_normal_form(mat);
-        let diag = Self::diagonal_entries(&s);
-        let rank = diag.iter().filter(|&&x| x != 0).count();
-        mat.ncols() - rank
+    pub fn kernel_dimension(mat: &ZMatrix) -> Result<usize, String> {
+        Ok(mat.ncols() - Self::image_rank(mat)?)
     }
 
-    /// Compute rank of image of a matrix.
-    pub fn image_rank(mat: &ZMatrix) -> usize {
-        let (_, s, _) = Self::smith_normal_form(mat);
-        let diag = Self::diagonal_entries(&s);
-        diag.iter().filter(|&&x| x != 0).count()
+    pub fn image_rank(mat: &ZMatrix) -> Result<usize, String> {
+        Ok(Self::image_rank_and_torsion(mat)?.0)
     }
 
-    /// Compute image rank and torsion coefficients.
-    fn image_rank_and_torsion(mat: &ZMatrix) -> (usize, Vec<Z>) {
-        let (_, s, _) = Self::smith_normal_form(mat);
+    fn image_rank_and_torsion(mat: &ZMatrix) -> Result<(usize, Vec<Z>), String> {
+        let (_, s, _) = Self::smith_normal_form(mat)?;
         let diag = Self::diagonal_entries(&s);
-        let mut torsion = Vec::new();
-        let mut rank = 0;
-        for &d in &diag {
-            if d == 0 {
-                break;
-            }
-            if d == 1 {
-                rank += 1;
-            } else {
-                rank += 1;
-                torsion.push(d);
-            }
+        let rank = diag.iter().filter(|&&d| d != 0).count();
+        let torsion = diag.into_iter().filter(|&d| d > 1).collect();
+        Ok((rank, torsion))
+    }
+
+    /// The boundary map out of degree `n + 1`, checked against the ranks.
+    fn map(&self, n: usize) -> Result<Option<&ZMatrix>, String> {
+        let Some(mat) = self.boundary_maps.get(n) else {
+            return Ok(None);
+        };
+        let want = (
+            self.ranks.get(n).copied().unwrap_or(0),
+            self.ranks.get(n + 1).copied().unwrap_or(0),
+        );
+        if mat.shape() != want {
+            return Err(format!(
+                "boundary map {n} is {:?}, the ranks need {want:?}",
+                mat.shape()
+            ));
         }
-        (rank, torsion)
+        Ok(Some(mat))
     }
 
-    /// Compute homology group H_n.
-    /// boundary_maps[k] = d_{k+1}: C_{k+1} -> C_k
-    /// H_n = ker(d_n) / im(d_{n+1})
-    /// d_n = boundary_maps[n-1] for n >= 1, d_0 = 0
-    pub fn homology(&self, n: usize) -> HomologyGroup {
+    /// An error if the maps next to degree `n` have the wrong shape, do not
+    /// compose to zero, or the computation leaves `i64`.
+    pub fn homology(&self, n: usize) -> Result<HomologyGroup, String> {
         let rank_cn = self.ranks.get(n).copied().unwrap_or(0);
-        if rank_cn == 0 {
-            return HomologyGroup {
-                dimension: n,
-                free_rank: 0,
-                torsion: vec![],
-            };
-        }
-
-        // ker(d_n)
-        let ker_dim = if n == 0 {
-            rank_cn // d_0 = 0
-        } else if n - 1 < self.boundary_maps.len() {
-            Self::kernel_dimension(&self.boundary_maps[n - 1])
-        } else {
-            rank_cn
-        };
-
-        // im(d_{n+1}) and torsion
-        let (img_dim, torsion) = if n < self.boundary_maps.len() {
-            Self::image_rank_and_torsion(&self.boundary_maps[n])
-        } else {
-            (0, vec![])
-        };
-
-        HomologyGroup {
+        let zero = HomologyGroup {
             dimension: n,
-            free_rank: ker_dim as i64 - img_dim as i64,
-            torsion,
+            free_rank: 0,
+            torsion: vec![],
+        };
+        if rank_cn == 0 {
+            return Ok(zero);
         }
+        if rank_cn > MAX_SIDE {
+            return Err(format!("{rank_cn} chains is over the limit of {MAX_SIDE}"));
+        }
+        let below = if n == 0 { None } else { self.map(n - 1)? };
+        let above = self.map(n)?;
+        if let (Some(a), Some(b)) = (below, above) {
+            if !composes_to_zero(a, b) {
+                return Err(format!("boundary of boundary is not zero at degree {n}"));
+            }
+        }
+        let out_rank = match below {
+            Some(m) => Self::image_rank(m)?,
+            None => 0,
+        };
+        let (in_rank, torsion) = match above {
+            Some(m) => Self::image_rank_and_torsion(m)?,
+            None => (0, vec![]),
+        };
+        Ok(HomologyGroup {
+            free_rank: (rank_cn - out_rank - in_rank) as i64,
+            torsion,
+            ..zero
+        })
     }
 
-    /// Compute all homology groups up to max_n.
-    pub fn all_homology(&self, max_n: usize) -> Vec<HomologyGroup> {
+    pub fn all_homology(&self, max_n: usize) -> Result<Vec<HomologyGroup>, String> {
+        if max_n > MAX_SIDE {
+            return Err(format!("degree {max_n} is over the limit of {MAX_SIDE}"));
+        }
         (0..=max_n).map(|n| self.homology(n)).collect()
     }
 
-    /// Compute Betti numbers.
-    pub fn betti_numbers(&self, max_n: usize) -> Vec<usize> {
-        self.all_homology(max_n)
-            .iter()
-            .map(|h| h.free_rank.max(0) as usize)
-            .collect()
+    pub fn betti_numbers(&self, max_n: usize) -> Result<Vec<usize>, String> {
+        Ok(self.all_homology(max_n)?.iter().map(|h| h.rank()).collect())
     }
 
-    /// Check validity: d_k ∘ d_{k+1} = 0.
+    /// Shapes match the ranks and every boundary of a boundary is zero.
     pub fn is_valid(&self) -> bool {
-        for k in 1..self.boundary_maps.len() {
-            let product = &self.boundary_maps[k] * &self.boundary_maps[k - 1];
-            if product.iter().any(|&x| x != 0) {
-                return false;
-            }
-        }
-        true
+        (0..self.boundary_maps.len()).all(|k| match self.map(k) {
+            Ok(Some(b)) => k == 0 || composes_to_zero(&self.boundary_maps[k - 1], b),
+            _ => false,
+        })
     }
 }
 
-/// A homology group H_n.
+/// Largest side of a matrix that will be reduced.
+pub const MAX_SIDE: usize = 2000;
+
+const OVERFLOW: &str = "integer overflow in Smith normal form";
+
+fn sub_mul(a: Z, q: Z, b: Z) -> Result<Z, String> {
+    q.checked_mul(b)
+        .and_then(|p| a.checked_sub(p))
+        .ok_or_else(|| OVERFLOW.to_string())
+}
+
+fn neg(a: Z) -> Result<Z, String> {
+    a.checked_neg().ok_or_else(|| OVERFLOW.to_string())
+}
+
+/// `a * b == 0`, without overflow. Shapes must already agree.
+fn composes_to_zero(a: &ZMatrix, b: &ZMatrix) -> bool {
+    if a.ncols() != b.nrows() {
+        return false;
+    }
+    (0..b.ncols()).all(|j| {
+        let terms: Vec<usize> = (0..b.nrows()).filter(|&k| b[(k, j)] != 0).collect();
+        (0..a.nrows()).all(|i| {
+            terms.iter().try_fold(0i128, |sum, &k| {
+                sum.checked_add(a[(i, k)] as i128 * b[(k, j)] as i128)
+            }) == Some(0)
+        })
+    })
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct HomologyGroup {
     pub dimension: usize,
@@ -346,13 +379,13 @@ mod tests {
     #[test]
     fn test_trivial_complex() {
         let cc = ChainComplex::trivial();
-        assert!(cc.homology(0).is_trivial());
+        assert!(cc.homology(0).unwrap().is_trivial());
     }
 
     #[test]
     fn test_smith_normal_form_identity() {
         let mat: ZMatrix = DMatrix::from_row_slice(2, 2, &[1, 0, 0, 1]);
-        let (_, s, _) = ChainComplex::smith_normal_form(&mat);
+        let (_, s, _) = ChainComplex::smith_normal_form(&mat).unwrap();
         let d = ChainComplex::diagonal_entries(&s);
         assert_eq!(d, vec![1, 1]);
     }
@@ -360,7 +393,7 @@ mod tests {
     #[test]
     fn test_smith_normal_form_diagonal() {
         let mat: ZMatrix = DMatrix::from_row_slice(2, 2, &[2, 0, 0, 3]);
-        let (_, s, _) = ChainComplex::smith_normal_form(&mat);
+        let (_, s, _) = ChainComplex::smith_normal_form(&mat).unwrap();
         let d = ChainComplex::diagonal_entries(&s);
         assert_eq!(d, vec![1, 6]);
     }
@@ -368,12 +401,12 @@ mod tests {
     #[test]
     fn test_kernel_dimension() {
         let mat: ZMatrix = DMatrix::from_row_slice(1, 2, &[1, -1]);
-        assert_eq!(ChainComplex::kernel_dimension(&mat), 1);
+        assert_eq!(ChainComplex::kernel_dimension(&mat).unwrap(), 1);
     }
 
     #[test]
     fn test_image_rank() {
         let mat: ZMatrix = DMatrix::from_row_slice(1, 2, &[1, -1]);
-        assert_eq!(ChainComplex::image_rank(&mat), 1);
+        assert_eq!(ChainComplex::image_rank(&mat).unwrap(), 1);
     }
 }
