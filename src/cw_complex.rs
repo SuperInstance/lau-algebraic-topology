@@ -1,8 +1,8 @@
 //! CW complexes: cell attachment and cellular homology.
 
+use crate::chain_complex::{ChainComplex, HomologyGroup};
 use nalgebra::DMatrix;
 use serde::{Deserialize, Serialize};
-use crate::chain_complex::{ChainComplex, HomologyGroup};
 
 /// A cell in a CW complex.
 #[derive(Clone, Debug, Serialize, Deserialize)]

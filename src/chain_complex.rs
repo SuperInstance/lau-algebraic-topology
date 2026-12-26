@@ -22,12 +22,18 @@ pub struct ChainComplex {
 impl ChainComplex {
     /// Create a chain complex with given ranks and boundary maps.
     pub fn from_ranks_and_maps(ranks: Vec<usize>, boundary_maps: Vec<ZMatrix>) -> Self {
-        ChainComplex { boundary_maps, ranks }
+        ChainComplex {
+            boundary_maps,
+            ranks,
+        }
     }
 
     /// Create a trivial chain complex.
     pub fn trivial() -> Self {
-        ChainComplex { boundary_maps: vec![], ranks: vec![] }
+        ChainComplex {
+            boundary_maps: vec![],
+            ranks: vec![],
+        }
     }
 
     #[allow(dead_code)]
@@ -117,7 +123,9 @@ impl ChainComplex {
                 for i in (k + 1)..m {
                     if s[(i, k)] != 0 {
                         let d = s[(k, k)];
-                        if d == 0 { continue; }
+                        if d == 0 {
+                            continue;
+                        }
                         let q = s[(i, k)] / d;
                         for j in 0..n {
                             s[(i, j)] -= q * s[(k, j)];
@@ -135,7 +143,9 @@ impl ChainComplex {
                 for j in (k + 1)..n {
                     if s[(k, j)] != 0 {
                         let d = s[(k, k)];
-                        if d == 0 { continue; }
+                        if d == 0 {
+                            continue;
+                        }
                         let q = s[(k, j)] / d;
                         for i in 0..m {
                             s[(i, j)] -= q * s[(i, k)];
@@ -167,7 +177,9 @@ impl ChainComplex {
                                 break;
                             }
                         }
-                        if !divides_all { break; }
+                        if !divides_all {
+                            break;
+                        }
                     }
                     if divides_all {
                         break; // Done with this position
@@ -240,7 +252,11 @@ impl ChainComplex {
     pub fn homology(&self, n: usize) -> HomologyGroup {
         let rank_cn = self.ranks.get(n).copied().unwrap_or(0);
         if rank_cn == 0 {
-            return HomologyGroup { dimension: n, free_rank: 0, torsion: vec![] };
+            return HomologyGroup {
+                dimension: n,
+                free_rank: 0,
+                torsion: vec![],
+            };
         }
 
         // ker(d_n)

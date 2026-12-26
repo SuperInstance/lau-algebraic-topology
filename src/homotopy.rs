@@ -64,27 +64,39 @@ pub fn pik_sn(k: usize, n: usize) -> HomotopyGroup {
     // Some known higher homotopy groups
     match (k, n) {
         (2, 2) => HomotopyGroup {
-            space: "S^2".into(), dimension: 2, is_abelian: true,
+            space: "S^2".into(),
+            dimension: 2,
+            is_abelian: true,
             description: "Z".into(),
         },
         (3, 2) => HomotopyGroup {
-            space: "S^2".into(), dimension: 3, is_abelian: true,
+            space: "S^2".into(),
+            dimension: 3,
+            is_abelian: true,
             description: "Z".into(),
         },
         (4, 2) => HomotopyGroup {
-            space: "S^2".into(), dimension: 4, is_abelian: true,
+            space: "S^2".into(),
+            dimension: 4,
+            is_abelian: true,
             description: "Z/2".into(),
         },
         (3, 3) => HomotopyGroup {
-            space: "S^3".into(), dimension: 3, is_abelian: true,
+            space: "S^3".into(),
+            dimension: 3,
+            is_abelian: true,
             description: "Z".into(),
         },
         (4, 3) => HomotopyGroup {
-            space: "S^3".into(), dimension: 4, is_abelian: true,
+            space: "S^3".into(),
+            dimension: 4,
+            is_abelian: true,
             description: "Z/2".into(),
         },
         _ => HomotopyGroup {
-            space: format!("S^{}", n), dimension: k, is_abelian: true,
+            space: format!("S^{}", n),
+            dimension: k,
+            is_abelian: true,
             description: "Unknown / complex".into(),
         },
     }
@@ -95,27 +107,39 @@ pub fn pi1_space(space: &str) -> HomotopyGroup {
     match space {
         "S^1" => pi1_s1(),
         "S^n" | "S^2" | "S^3" => HomotopyGroup {
-            space: space.into(), dimension: 1, is_abelian: true,
+            space: space.into(),
+            dimension: 1,
+            is_abelian: true,
             description: "0 (simply connected)".into(),
         },
         "T^2" | "torus" => HomotopyGroup {
-            space: "T^2".into(), dimension: 1, is_abelian: false,
+            space: "T^2".into(),
+            dimension: 1,
+            is_abelian: false,
             description: "Z × Z (free abelian on 2 generators)".into(),
         },
         "RP^2" | "RP²" => HomotopyGroup {
-            space: "RP²".into(), dimension: 1, is_abelian: false,
+            space: "RP²".into(),
+            dimension: 1,
+            is_abelian: false,
             description: "Z/2".into(),
         },
         "Klein" | "Klein bottle" => HomotopyGroup {
-            space: "Klein bottle".into(), dimension: 1, is_abelian: false,
+            space: "Klein bottle".into(),
+            dimension: 1,
+            is_abelian: false,
             description: "Z ⋊ Z (semidirect product)".into(),
         },
         "pt" | "point" => HomotopyGroup {
-            space: "pt".into(), dimension: 1, is_abelian: true,
+            space: "pt".into(),
+            dimension: 1,
+            is_abelian: true,
             description: "0 (trivial)".into(),
         },
         _ => HomotopyGroup {
-            space: space.into(), dimension: 1, is_abelian: true,
+            space: space.into(),
+            dimension: 1,
+            is_abelian: true,
             description: "Unknown".into(),
         },
     }

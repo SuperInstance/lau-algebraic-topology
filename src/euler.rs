@@ -5,7 +5,8 @@ use serde::{Deserialize, Serialize};
 /// Compute Euler characteristic from Betti numbers.
 /// χ = Σ_{n=0}^{∞} (-1)^n β_n
 pub fn euler_from_betti(betti: &[usize]) -> i64 {
-    betti.iter()
+    betti
+        .iter()
         .enumerate()
         .map(|(n, &b)| if n % 2 == 0 { b as i64 } else { -(b as i64) })
         .sum()
@@ -13,7 +14,8 @@ pub fn euler_from_betti(betti: &[usize]) -> i64 {
 
 /// Compute Euler characteristic from homology ranks.
 pub fn euler_from_homology_ranks(ranks: &[i64]) -> i64 {
-    ranks.iter()
+    ranks
+        .iter()
         .enumerate()
         .map(|(n, &r)| if n % 2 == 0 { r } else { -r })
         .sum()
@@ -50,9 +52,7 @@ impl EulerInfo {
     /// Euler characteristic of T^n (n-torus).
     pub fn torus(n: usize) -> Self {
         // β_k(T^n) = C(n, k)
-        let betti: Vec<usize> = (0..=n)
-            .map(|k| binomial(n, k))
-            .collect();
+        let betti: Vec<usize> = (0..=n).map(|k| binomial(n, k)).collect();
         EulerInfo {
             space: format!("T^{}", n),
             euler: euler_from_betti(&betti),
@@ -101,7 +101,9 @@ impl EulerInfo {
 }
 
 fn binomial(n: usize, k: usize) -> usize {
-    if k > n { return 0; }
+    if k > n {
+        return 0;
+    }
     let k = k.min(n - k);
     let mut result = 1usize;
     for i in 0..k {

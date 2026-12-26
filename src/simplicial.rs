@@ -1,9 +1,9 @@
 //! Simplicial complexes and simplicial homology.
 
+use crate::chain_complex::{ChainComplex, HomologyGroup};
 use nalgebra::DMatrix;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap, HashSet};
-use crate::chain_complex::{ChainComplex, HomologyGroup};
 
 /// A vertex index.
 pub type Vertex = usize;
@@ -78,7 +78,9 @@ impl SimplicialComplex {
 
     /// Get all simplices of given dimension, sorted.
     pub fn simplices_of_dim(&self, dim: usize) -> Vec<BTreeSet<Vertex>> {
-        let mut result: Vec<_> = self.simplices.get(dim)
+        let mut result: Vec<_> = self
+            .simplices
+            .get(dim)
             .map(|s| s.iter().cloned().collect())
             .unwrap_or_default();
         result.sort();
@@ -97,7 +99,8 @@ impl SimplicialComplex {
         }
 
         // Build index maps
-        let target_idx: HashMap<BTreeSet<Vertex>, usize> = targets.iter()
+        let target_idx: HashMap<BTreeSet<Vertex>, usize> = targets
+            .iter()
             .enumerate()
             .map(|(i, s)| (s.clone(), i))
             .collect();
@@ -215,9 +218,18 @@ pub fn torus() -> SimplicialComplex {
     // 7-vertex triangulation of the torus
     // Using 7 vertices with specific triangles
     let triangles = [
-        [0, 1, 3], [1, 3, 4], [1, 2, 4], [2, 4, 5], [0, 2, 5],
-        [0, 3, 5], [3, 4, 6], [3, 5, 6], [4, 5, 6], [0, 1, 6],
-        [1, 2, 6], [0, 2, 6],
+        [0, 1, 3],
+        [1, 3, 4],
+        [1, 2, 4],
+        [2, 4, 5],
+        [0, 2, 5],
+        [0, 3, 5],
+        [3, 4, 6],
+        [3, 5, 6],
+        [4, 5, 6],
+        [0, 1, 6],
+        [1, 2, 6],
+        [0, 2, 6],
     ];
     for tri in &triangles {
         k.add_simplex(tri);
@@ -230,8 +242,14 @@ pub fn rp2() -> SimplicialComplex {
     let mut k = SimplicialComplex::new("RP²");
     // 6-vertex triangulation of RP²
     let triangles = [
-        [0, 1, 2], [0, 1, 3], [0, 2, 4], [0, 3, 4],
-        [1, 2, 5], [1, 3, 5], [2, 4, 5], [3, 4, 5],
+        [0, 1, 2],
+        [0, 1, 3],
+        [0, 2, 4],
+        [0, 3, 4],
+        [1, 2, 5],
+        [1, 3, 5],
+        [2, 4, 5],
+        [3, 4, 5],
     ];
     for tri in &triangles {
         k.add_simplex(tri);
@@ -244,11 +262,26 @@ pub fn klein_bottle() -> SimplicialComplex {
     let mut k = SimplicialComplex::new("Klein bottle");
     // Triangulation of the Klein bottle (8 vertices)
     let triangles = [
-        [0, 1, 5], [1, 5, 6], [1, 2, 6], [2, 6, 7],
-        [0, 2, 7], [0, 4, 5], [4, 5, 6], [3, 4, 6],
-        [3, 6, 7], [0, 3, 7], [0, 1, 3], [1, 3, 4],
-        [1, 4, 5], [2, 5, 6], [2, 6, 7], [0, 2, 7],
-        [0, 2, 3], [2, 3, 4], [0, 4, 7], [4, 6, 7],
+        [0, 1, 5],
+        [1, 5, 6],
+        [1, 2, 6],
+        [2, 6, 7],
+        [0, 2, 7],
+        [0, 4, 5],
+        [4, 5, 6],
+        [3, 4, 6],
+        [3, 6, 7],
+        [0, 3, 7],
+        [0, 1, 3],
+        [1, 3, 4],
+        [1, 4, 5],
+        [2, 5, 6],
+        [2, 6, 7],
+        [0, 2, 7],
+        [0, 2, 3],
+        [2, 3, 4],
+        [0, 4, 7],
+        [4, 6, 7],
     ];
     for tri in &triangles {
         k.add_simplex(tri);
@@ -260,9 +293,7 @@ pub fn klein_bottle() -> SimplicialComplex {
 pub fn mobius_strip() -> SimplicialComplex {
     let mut k = SimplicialComplex::new("Möbius strip");
     // Möbius strip triangulation
-    let triangles = [
-        [0, 1, 3], [1, 3, 4], [1, 2, 4], [2, 4, 5], [0, 2, 5],
-    ];
+    let triangles = [[0, 1, 3], [1, 3, 4], [1, 2, 4], [2, 4, 5], [0, 2, 5]];
     for tri in &triangles {
         k.add_simplex(tri);
     }
