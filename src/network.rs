@@ -37,6 +37,16 @@ pub struct AgentNetwork {
     pub bidirectional: bool,
 }
 
+impl Default for AgentNetwork {
+    /// Create a new empty network.
+    ///
+    /// `AgentNetwork::new()` is the canonical constructor; this implementation
+    /// exists so that `AgentNetwork::default()` yields the same value.
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl AgentNetwork {
     /// Create a new empty network.
     pub fn new() -> Self {
