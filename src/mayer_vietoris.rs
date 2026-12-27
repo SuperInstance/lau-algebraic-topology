@@ -79,7 +79,7 @@ pub fn sphere_homology_mv(n: usize) -> Vec<HomologyGroup> {
 
     // For k >= 2: H_k(S^n) = H_{k-1}(S^{n-1}) for k-1 <= n-1, else 0
     for k in 2..=n {
-        if k - 1 <= n - 1 {
+        if k - 1 < n {
             let h = hom_ab.iter().find(|h| h.dimension == k - 1);
             if let Some(found) = h {
                 result.push(HomologyGroup { dimension: k, free_rank: found.free_rank, torsion: found.torsion.clone() });
