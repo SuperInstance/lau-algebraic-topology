@@ -1,8 +1,8 @@
 //! Poincaré duality: H^k(M) ≅ H_{n-k}(M) for closed orientable n-manifolds.
 
-use serde::{Deserialize, Serialize};
 use crate::chain_complex::HomologyGroup;
-use crate::cohomology::{CohomologyGroup, cohomology_from_homology};
+use crate::cohomology::{cohomology_from_homology, CohomologyGroup};
+use serde::{Deserialize, Serialize};
 
 /// Result of Poincaré duality check.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -17,10 +17,7 @@ pub struct PoincareDualityResult {
 
 /// Check Poincaré duality for an n-dimensional closed orientable manifold.
 /// Verifies that H^k ≅ H_{n-k} for all k.
-pub fn check_poincare_duality(
-    homology: &[HomologyGroup],
-    n: usize,
-) -> PoincareDualityResult {
+pub fn check_poincare_duality(homology: &[HomologyGroup], n: usize) -> PoincareDualityResult {
     let cohomology: Vec<CohomologyGroup> = all_cohomology_from_homology(homology);
     let mut holds = true;
     let mut details = Vec::new();
@@ -36,7 +33,11 @@ pub fn check_poincare_duality(
                     holds = false;
                     details.push(format!(
                         "k={}: H^{} has rank {}, H_{} has rank {}",
-                        k, k, c.free_rank, n - k, h.free_rank
+                        k,
+                        k,
+                        c.free_rank,
+                        n - k,
+                        h.free_rank
                     ));
                 }
             }
@@ -62,9 +63,17 @@ fn all_cohomology_from_homology(homology: &[HomologyGroup]) -> Vec<CohomologyGro
     let mut result = Vec::new();
     for (i, h) in homology.iter().enumerate() {
         let h_prev = if i > 0 {
-            homology.get(i - 1).cloned().unwrap_or(HomologyGroup { dimension: 0, free_rank: 0, torsion: vec![] })
+            homology.get(i - 1).cloned().unwrap_or(HomologyGroup {
+                dimension: 0,
+                free_rank: 0,
+                torsion: vec![],
+            })
         } else {
-            HomologyGroup { dimension: 0, free_rank: 0, torsion: vec![] }
+            HomologyGroup {
+                dimension: 0,
+                free_rank: 0,
+                torsion: vec![],
+            }
         };
         result.push(cohomology_from_homology(h, &h_prev));
     }
@@ -75,9 +84,21 @@ fn all_cohomology_from_homology(homology: &[HomologyGroup]) -> Vec<CohomologyGro
 /// H^0 ≅ H_n = Z, H^n ≅ H_0 = Z, all others are 0 ≅ 0.
 pub fn verify_poincare_s2() -> PoincareDualityResult {
     let homology = vec![
-        HomologyGroup { dimension: 0, free_rank: 1, torsion: vec![] },
-        HomologyGroup { dimension: 1, free_rank: 0, torsion: vec![] },
-        HomologyGroup { dimension: 2, free_rank: 1, torsion: vec![] },
+        HomologyGroup {
+            dimension: 0,
+            free_rank: 1,
+            torsion: vec![],
+        },
+        HomologyGroup {
+            dimension: 1,
+            free_rank: 0,
+            torsion: vec![],
+        },
+        HomologyGroup {
+            dimension: 2,
+            free_rank: 1,
+            torsion: vec![],
+        },
     ];
     check_poincare_duality(&homology, 2)
 }
@@ -86,9 +107,21 @@ pub fn verify_poincare_s2() -> PoincareDualityResult {
 /// H_0 = Z, H_1 = Z², H_2 = Z.
 pub fn verify_poincare_torus() -> PoincareDualityResult {
     let homology = vec![
-        HomologyGroup { dimension: 0, free_rank: 1, torsion: vec![] },
-        HomologyGroup { dimension: 1, free_rank: 2, torsion: vec![] },
-        HomologyGroup { dimension: 2, free_rank: 1, torsion: vec![] },
+        HomologyGroup {
+            dimension: 0,
+            free_rank: 1,
+            torsion: vec![],
+        },
+        HomologyGroup {
+            dimension: 1,
+            free_rank: 2,
+            torsion: vec![],
+        },
+        HomologyGroup {
+            dimension: 2,
+            free_rank: 1,
+            torsion: vec![],
+        },
     ];
     check_poincare_duality(&homology, 2)
 }
@@ -96,10 +129,26 @@ pub fn verify_poincare_torus() -> PoincareDualityResult {
 /// Verify Poincaré duality for S^3.
 pub fn verify_poincare_s3() -> PoincareDualityResult {
     let homology = vec![
-        HomologyGroup { dimension: 0, free_rank: 1, torsion: vec![] },
-        HomologyGroup { dimension: 1, free_rank: 0, torsion: vec![] },
-        HomologyGroup { dimension: 2, free_rank: 0, torsion: vec![] },
-        HomologyGroup { dimension: 3, free_rank: 1, torsion: vec![] },
+        HomologyGroup {
+            dimension: 0,
+            free_rank: 1,
+            torsion: vec![],
+        },
+        HomologyGroup {
+            dimension: 1,
+            free_rank: 0,
+            torsion: vec![],
+        },
+        HomologyGroup {
+            dimension: 2,
+            free_rank: 0,
+            torsion: vec![],
+        },
+        HomologyGroup {
+            dimension: 3,
+            free_rank: 1,
+            torsion: vec![],
+        },
     ];
     check_poincare_duality(&homology, 3)
 }
@@ -109,7 +158,11 @@ pub fn verify_poincare_sn(n: usize) -> PoincareDualityResult {
     let mut homology = Vec::new();
     for k in 0..=n {
         let rank = if k == 0 || k == n { 1 } else { 0 };
-        homology.push(HomologyGroup { dimension: k, free_rank: rank, torsion: vec![] });
+        homology.push(HomologyGroup {
+            dimension: k,
+            free_rank: rank,
+            torsion: vec![],
+        });
     }
     check_poincare_duality(&homology, n)
 }
@@ -176,8 +229,16 @@ mod tests {
     fn test_poincare_fails_for_non_manifold() {
         // A wedge of circles doesn't satisfy Poincaré duality
         let homology = vec![
-            HomologyGroup { dimension: 0, free_rank: 1, torsion: vec![] },
-            HomologyGroup { dimension: 1, free_rank: 3, torsion: vec![] },
+            HomologyGroup {
+                dimension: 0,
+                free_rank: 1,
+                torsion: vec![],
+            },
+            HomologyGroup {
+                dimension: 1,
+                free_rank: 3,
+                torsion: vec![],
+            },
         ];
         let result = check_poincare_duality(&homology, 1);
         // For 1-manifold: H^0 should ≅ H_1 = Z^3, H^1 should ≅ H_0 = Z^1

@@ -1,8 +1,8 @@
 //! Singular homology: singular simplices and chain maps.
 
+use crate::chain_complex::{ChainComplex, HomologyGroup};
 use nalgebra::DMatrix;
 use serde::{Deserialize, Serialize};
-use crate::chain_complex::{ChainComplex, HomologyGroup};
 
 /// A singular n-simplex is a continuous map σ: Δ^n → X.
 /// We represent it abstractly by its label and the space it maps into.
@@ -58,7 +58,9 @@ impl SingularChain {
 
     /// Add two chains.
     pub fn add(&self, other: &SingularChain) -> SingularChain {
-        let coeffs: Vec<i64> = self.coefficients.iter()
+        let coeffs: Vec<i64> = self
+            .coefficients
+            .iter()
             .zip(other.coefficients.iter())
             .map(|(&a, &b)| a + b)
             .collect();
@@ -146,8 +148,14 @@ mod tests {
 
     #[test]
     fn test_singular_chain_add() {
-        let a = SingularChain { dimension: 1, coefficients: vec![1, 2, 3] };
-        let b = SingularChain { dimension: 1, coefficients: vec![4, 5, 6] };
+        let a = SingularChain {
+            dimension: 1,
+            coefficients: vec![1, 2, 3],
+        };
+        let b = SingularChain {
+            dimension: 1,
+            coefficients: vec![4, 5, 6],
+        };
         let c = a.add(&b);
         assert_eq!(c.coefficients, vec![5, 7, 9]);
     }
@@ -168,7 +176,11 @@ mod tests {
         let cc = s2.chain_complex();
         let scc = SingularChainComplex::from_chain_complex(
             cc,
-            vec![vec!["v0".into(), "v1".into(), "v2".into(), "v3".into()], vec![], vec![]],
+            vec![
+                vec!["v0".into(), "v1".into(), "v2".into(), "v3".into()],
+                vec![],
+                vec![],
+            ],
         );
         let h0 = scc.homology(0);
         assert_eq!(h0.free_rank, 1);

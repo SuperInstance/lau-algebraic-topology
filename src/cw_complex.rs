@@ -1,8 +1,8 @@
 //! CW complexes: cell attachment and cellular homology.
 
+use crate::chain_complex::{ChainComplex, HomologyGroup};
 use nalgebra::DMatrix;
 use serde::{Deserialize, Serialize};
-use crate::chain_complex::{ChainComplex, HomologyGroup};
 
 /// A cell in a CW complex.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -19,7 +19,7 @@ pub struct CWComplex {
     /// Cells indexed by dimension.
     cells: Vec<Vec<Cell>>,
     /// Attaching maps encoded as boundary matrices.
-    /// attaching[k] is the matrix for the boundary of (k+1)-cells -> k-cells.
+    /// attaching\[k\] is the matrix for the boundary of (k+1)-cells -> k-cells.
     attaching_maps: Vec<DMatrix<i64>>,
     /// Name.
     pub name: String,

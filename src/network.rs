@@ -1,10 +1,10 @@
 //! Agent network topology analysis using algebraic topology.
 
-use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
 use crate::chain_complex::{ChainComplex, HomologyGroup};
 use crate::euler::euler_from_betti;
 use nalgebra::DMatrix;
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 
 /// An agent in the network.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -78,7 +78,9 @@ impl AgentNetwork {
     pub fn adjacency_matrix(&self) -> DMatrix<f64> {
         let n = self.agents.len();
         let mut mat = DMatrix::zeros(n, n);
-        let idx: HashMap<&str, usize> = self.agents.iter()
+        let idx: HashMap<&str, usize> = self
+            .agents
+            .iter()
             .enumerate()
             .map(|(i, a)| (a.id.as_str(), i))
             .collect();
@@ -98,7 +100,9 @@ impl AgentNetwork {
     pub fn connected_components(&self) -> Vec<Vec<String>> {
         let n = self.agents.len();
         let mut parent: Vec<usize> = (0..n).collect();
-        let idx: HashMap<&str, usize> = self.agents.iter()
+        let idx: HashMap<&str, usize> = self
+            .agents
+            .iter()
             .enumerate()
             .map(|(i, a)| (a.id.as_str(), i))
             .collect();
@@ -158,7 +162,9 @@ impl AgentNetwork {
         // 1-simplices: connections
         // Higher simplices: cliques in the connection graph
 
-        let idx: HashMap<&str, usize> = self.agents.iter()
+        let idx: HashMap<&str, usize> = self
+            .agents
+            .iter()
             .enumerate()
             .map(|(i, a)| (a.id.as_str(), i))
             .collect();
@@ -199,9 +205,8 @@ impl AgentNetwork {
                             continue;
                         }
                         // Check if v is adjacent to all vertices in simplex
-                        let all_connected = simplex.iter().all(|&u| {
-                            adj.contains(&(u.min(v), u.max(v)))
-                        });
+                        let all_connected =
+                            simplex.iter().all(|&u| adj.contains(&(u.min(v), u.max(v))));
                         if all_connected {
                             let mut new_simplex = simplex.clone();
                             new_simplex.push(v);
@@ -221,10 +226,21 @@ impl AgentNetwork {
         let mut boundary_maps = Vec::new();
 
         for d in 0..simplices.len().saturating_sub(1) {
-            let sources: Vec<_> = simplices.get(d + 1).cloned().unwrap_or_default().into_iter().collect();
-            let targets: Vec<_> = simplices.get(d).cloned().unwrap_or_default().into_iter().collect();
+            let sources: Vec<_> = simplices
+                .get(d + 1)
+                .cloned()
+                .unwrap_or_default()
+                .into_iter()
+                .collect();
+            let targets: Vec<_> = simplices
+                .get(d)
+                .cloned()
+                .unwrap_or_default()
+                .into_iter()
+                .collect();
 
-            let target_idx: HashMap<Vec<usize>, usize> = targets.iter()
+            let target_idx: HashMap<Vec<usize>, usize> = targets
+                .iter()
                 .enumerate()
                 .map(|(i, s)| (s.clone(), i))
                 .collect();
@@ -305,7 +321,11 @@ impl std::fmt::Display for NetworkAnalysis {
         writeln!(f, "Network Analysis:")?;
         writeln!(f, "  Agents: {}", self.num_agents)?;
         writeln!(f, "  Connections: {}", self.num_connections)?;
-        writeln!(f, "  Connected: {}", if self.is_connected { "yes" } else { "no" })?;
+        writeln!(
+            f,
+            "  Connected: {}",
+            if self.is_connected { "yes" } else { "no" }
+        )?;
         writeln!(f, "  Components: {}", self.num_components)?;
         writeln!(f, "  Betti numbers: {:?}", self.betti_numbers)?;
         writeln!(f, "  Euler characteristic: {}", self.euler_characteristic)?;
