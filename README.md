@@ -7,7 +7,7 @@ computations. The distinction matters and is stated per module below.
 
 ```toml
 [dependencies]
-lau-algebraic-topology = "0.1.1"
+lau-algebraic-topology = "0.2"
 ```
 
 ## Why it exists
@@ -18,11 +18,14 @@ that is a finite computation, and this crate does it exactly over ℤ
 (no floating point in the homology path). It is not a general topology
 engine: singular homology of arbitrary spaces, π_k(S^n) beyond a small
 table, and cup products from geometry are not computed here, whatever
-earlier documentation implied. Corrections in this release: π₁(S¹),
+earlier documentation implied. Corrections in the 0.2 line: π₁(S¹),
 π₁(T²), π₁(RP²) were marked non-abelian (they are ℤ, ℤ×ℤ, ℤ/2 — all
-abelian); the Künneth formula dropped free⊗torsion terms;
-`cohomology_z2` ignored the Ext term and counted odd torsion. All
-fixed and regression-pinned.
+abelian); the Künneth formula dropped free⊗torsion terms and kept
+gcd-1 factors;
+`cohomology_z2` ignored the Ext term and counted odd torsion;
+`torus()`, `rp2()`, `klein_bottle()` and `mobius_strip()` were not
+those surfaces; network homology missed 4-simplices. All fixed and
+regression-pinned.
 
 ## Theory
 
@@ -31,9 +34,11 @@ C_{n-1}` over ℤ. Homology `H_n = ker d_n / im d_{n+1}`; the crate
 computes `free_rank = dim ker d_n − rank d_{n+1}` and reads torsion
 from the invariant factors > 1 in the Smith normal form of `d_{n+1}`
 (SNF implemented in `chain_complex::smith_normal_form`, exact integer
-row/column operations). It does not verify `d_n ∘ d_{n+1} = 0`
-(`is_valid` checks separately); feeding non-complexes gives meaningless
-groups. Simplicial complexes build boundary matrices from oriented
+row/column operations). `homology(n)` checks that the maps adjacent to
+`n` have the shapes the ranks claim and compose to zero, so
+non-complexes are refused rather than silently answered; `is_valid`
+checks the whole complex separately. Simplicial complexes build
+boundary matrices from oriented
 simplices; `add_simplex` adds faces. Euler characteristic
 `χ = Σ (−1)^n (#n-simplices) = Σ (−1)^n rank H_n` (torsion does not
 contribute) — the equality is a pinned invariant on the named models.
@@ -46,19 +51,22 @@ Universal coefficient for `cohomology_z2`:
 `Hom(ℤ/m,ℤ/2)` and `Ext(ℤ/m,ℤ/2)` are ℤ/2 for even m and 0 for odd m;
 the returned `free_rank` is the ℤ/2-dimension. Example: RP² has
 `H = (ℤ, ℤ/2, 0)`, so `H^2(RP²;ℤ/2) = ℤ/2` comes entirely from Ext —
-the case the old code got wrong.
+the case the old code got wrong — it answered 0.
 
 Named tables, honestly labelled: `homotopy` returns stored descriptions
-for π₁ of a few spaces and π_k(S^n) for `(k,n) ∈ {(3,2),(4,2),(4,3)}`
-plus the diagonal/subdiagonal rules; anything else is
-`"Unknown / complex"`. `pin_s1(n)` assumes `n ≥ 2`; `pin_sn(0)` is
-meaningless (π₀(S⁰) is two points, not ℤ). `singular` delegates to the
-chain-complex computation; `ChainMap::induced_homology_matrix` ignores
-its dimension argument and returns the first map — a placeholder, not
-an induced map. `cohomology::ring_rp2_z2` lists integral groups and
-*no* cup products (`cup_products` is empty); `CupProduct::compute`
-evaluates a caller-supplied bilinear matrix and panics on dimension
-mismatch. Mayer–Vietoris and Poincaré modules assemble/check named
+for π₁ of a few spaces and π_k(S^n) for the pairs in its table plus
+the diagonal/subdiagonal rules; anything else is
+`"Unknown (not in this table)"` with `is_abelian: None`.
+`pin_s1(1)` routes to `pi1_s1()`; `pin_sn(0)` reports two path
+components (π₀(S⁰) is a set, not ℤ). `singular` delegates to the
+chain-complex computation; `ChainMap::induced_homology_matrix` was
+removed in 0.2 because it returned the first map for every degree, and
+so was `intersection_form` (its signature was made up).
+`cohomology::ring_rp2_z2` states `H^0 = H^1 = H^2 = ℤ/2` for ℤ/2
+coefficients and populates the cup product `H¹×H¹ → H²` (`a∪a` is the
+mod-2 generator); `CupProduct::compute` evaluates a caller-supplied
+bilinear matrix `aᵀMb` and returns an error on length mismatch or
+overflow. Mayer–Vietoris and Poincaré modules assemble/check named
 cases rather than proving the theorems.
 
 ## Worked example
@@ -70,12 +78,12 @@ The circle as a triangle (3 vertices, 3 edges): `H_0 = ℤ`, `H_1 = ℤ`,
 use lau_algebraic_topology::simplicial::{circle, sphere_2};
 
 let s1 = circle();
-assert_eq!(s1.betti_numbers(), vec![1, 1]);
+assert_eq!(s1.betti_numbers().unwrap(), vec![1, 1]);
 assert_eq!(s1.euler_characteristic(), 0);
 let s2 = sphere_2();
-assert_eq!(s2.betti_numbers(), vec![1, 0, 1]);
+assert_eq!(s2.betti_numbers().unwrap(), vec![1, 0, 1]);
 assert_eq!(s2.euler_characteristic(), 2);
-assert!(lau_algebraic_topology::pi1_s1().is_abelian); // pi_1(S^1) = Z
+assert_eq!(lau_algebraic_topology::pi1_s1().is_abelian, Some(true)); // pi_1(S^1) = Z
 ```
 
 ## API guide
@@ -86,19 +94,22 @@ free_rank, torsion }`, `smith_normal_form`), `simplicial`
 `rp2`, …), `cw_complex`, `cohomology` (`kunneth`, `cohomology_z2`,
 `CupProduct`), `homotopy`, `mayer_vietoris`, `poincare`, `euler`,
 `singular`, `network` (agent-graph homology via the same machinery).
-All re-exported at the root. Failures are panics on malformed shapes
-(matrix dimension mismatches in nalgebra) rather than `Result`s;
-homology of a dimension beyond the complex is the zero group.
+All re-exported at the root. Computation that can be refused returns
+`Result` (or `Option` for singular-chain arithmetic): oversize inputs,
+integer overflow, wrong matrix shapes, non-complexes and degrees
+outside a complex are errors, not panics. Homology of a dimension
+beyond the complex is the zero group.
 
 ## Honest limitations
 
 - Exact integer SNF: coefficient growth makes large complexes slow;
-  this is for small finite models.
+  this is for small finite models, and inputs are capped
+  (`MAX_SIDE`) rather than attempted to failure.
 - Homotopy/cohomology-ring/singular modules are tables and delegates,
   as labelled in Theory — not computations from geometry.
 - No persistent homology, no field-coefficient reduction pipeline
-  beyond `cohomology_z2`, no verification that inputs are complexes
-  unless the caller runs `is_valid`.
+  beyond `cohomology_z2`, no verification of the whole complex unless
+  the caller runs `is_valid` (per-degree checks happen in `homology`).
 
 ## Not this? Look next
 
@@ -122,11 +133,11 @@ Recipe: build a `SimplicialComplex` (or boundary matrices) →
 
 ## Help improve / expand
 
-- Make `induced_homology_matrix` compute the induced map on
-  representatives modulo boundaries, or remove it; done when a test
-  distinguishes it from `maps\[0\]`.
-- Populate `ring_rp2_z2` cup products (a∪a = generator of H²) with a
-  test evaluating `CupProduct::compute`.
+- `induced_homology_matrix` and `intersection_form` were removed in
+  0.2 as placeholders; reintroduce them only as real computations,
+  pinned by a test that distinguishes the induced map from `maps\\[0\\]`.
+- Extend `ring_rp2_z2` (and friends) with integral ring structures
+  beyond the ℤ/2 `a∪a` case, pinned by `CupProduct::compute` tests.
 - A finite complex where χ from simplices disagrees with χ from
   homology ranks falsifies the core claim — submit it.
 

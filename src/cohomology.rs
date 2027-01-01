@@ -1,6 +1,6 @@
 //! Cohomology with coefficients, cup product, and Künneth formula.
 
-use crate::chain_complex::{ChainComplex, HomologyGroup};
+use crate::chain_complex::{ChainComplex, HomologyGroup, MAX_SIDE};
 use nalgebra::DMatrix;
 use serde::{Deserialize, Serialize};
 
@@ -83,16 +83,31 @@ impl CupProduct {
     }
 
     /// Compute the cup product of two cohomology classes.
-    pub fn compute(&self, a: &[i64], b: &[i64]) -> Vec<i64> {
-        let a_vec = DMatrix::from_row_slice(1, a.len(), a);
-        let b_vec = DMatrix::from_column_slice(b.len(), 1, b);
-        // This is a simplification
-        let result = &a_vec * &self.product_matrix * &b_vec;
-        vec![result[(0, 0)]]
+    /// `a^T M b`, or an error if the lengths do not match the matrix or the
+    /// result leaves `i64`.
+    pub fn compute(&self, a: &[i64], b: &[i64]) -> Result<Vec<i64>, String> {
+        let m = &self.product_matrix;
+        if (a.len(), b.len()) != m.shape() {
+            return Err(format!(
+                "lengths {}, {} do not match {:?}",
+                a.len(),
+                b.len(),
+                m.shape()
+            ));
+        }
+        let mut sum = 0i128;
+        for (i, &x) in a.iter().enumerate() {
+            for (j, &y) in b.iter().enumerate() {
+                sum = (x as i128 * m[(i, j)] as i128)
+                    .checked_mul(y as i128)
+                    .and_then(|t| sum.checked_add(t))
+                    .ok_or("overflow")?;
+            }
+        }
+        Ok(vec![i64::try_from(sum).map_err(|_| "overflow")?])
     }
 }
 
-/// Cohomology ring with cup product.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CohomologyRing {
     /// Cohomology groups.
@@ -108,8 +123,8 @@ impl CohomologyRing {
         let groups = vec![
             CohomologyGroup {
                 dimension: 0,
-                free_rank: 1,
-                torsion: vec![],
+                free_rank: 0,
+                torsion: vec![2],
             },
             CohomologyGroup {
                 dimension: 1,
@@ -124,114 +139,110 @@ impl CohomologyRing {
         ];
         CohomologyRing {
             groups,
-            cup_products: vec![],
+            // H^1 x H^1 -> H^2 is non-zero; read entries mod 2.
+            cup_products: vec![CupProduct::new(1, 1, DMatrix::from_row_slice(1, 1, &[1]))],
         }
     }
 }
 
 /// Künneth formula: H_n(X × Y) in terms of H_*(X) and H_*(Y).
 /// H_n(X × Y) ≅ ⊕_{p+q=n} H_p(X) ⊗ H_q(Y) ⊕ ⊕_{p+q=n-1} Tor(H_p(X), H_q(Y))
-pub fn kunneth(hom_x: &[HomologyGroup], hom_y: &[HomologyGroup], n: usize) -> HomologyGroup {
+/// Kunneth theorem for H_n of a product. Degrees absent from an input are
+/// taken to be zero groups.
+pub fn kunneth(
+    hom_x: &[HomologyGroup],
+    hom_y: &[HomologyGroup],
+    n: usize,
+) -> Result<HomologyGroup, String> {
+    if n > MAX_SIDE || hom_x.len() > MAX_SIDE || hom_y.len() > MAX_SIDE {
+        return Err(format!("degrees are limited to {MAX_SIDE}"));
+    }
+    let too_big = || "result is too large".to_string();
     let mut free_rank = 0i64;
     let mut torsion = Vec::new();
-
-    // Free part: ⊕_{p+q=n} H_p(X) ⊗ H_q(Y)
+    let find = |h: &[HomologyGroup], d: usize| h.iter().find(|g| g.dimension == d).cloned();
+    // `copies` summands Z/t for each t in `list`.
+    let repeat = |out: &mut Vec<i64>, list: &[i64], copies: i64| -> Result<(), String> {
+        for &t in list {
+            let copies = usize::try_from(copies).map_err(|_| "negative rank")?;
+            if copies > MAX_SIDE || out.len() + copies > MAX_SIDE {
+                return Err(too_big());
+            }
+            out.extend(std::iter::repeat_n(t, copies));
+        }
+        Ok(())
+    };
     for p in 0..=n {
-        let q = n - p;
-        let hp = hom_x.iter().find(|h| h.dimension == p);
-        let hq = hom_y.iter().find(|h| h.dimension == q);
-
-        if let (Some(hp), Some(hq)) = (hp, hq) {
-            // Tensor product of free parts
-            free_rank += hp.free_rank * hq.free_rank;
-
-            // Z (x) Z/m = Z/m for each free generator on either side
-            for _ in 0..hp.free_rank {
-                torsion.extend(hq.torsion.iter().copied());
+        // Tensor terms have p + q = n; Tor terms have p + q = n - 1.
+        for (q, tensor) in [(Some(n - p), true), ((n - p).checked_sub(1), false)] {
+            let (Some(q), Some(hp)) = (q, find(hom_x, p)) else {
+                continue;
+            };
+            let Some(hq) = find(hom_y, q) else { continue };
+            if tensor {
+                free_rank = hp
+                    .free_rank
+                    .checked_mul(hq.free_rank)
+                    .and_then(|r| free_rank.checked_add(r))
+                    .ok_or_else(too_big)?;
+                repeat(&mut torsion, &hq.torsion, hp.free_rank)?;
+                repeat(&mut torsion, &hp.torsion, hq.free_rank)?;
             }
-            for _ in 0..hq.free_rank {
-                torsion.extend(hp.torsion.iter().copied());
-            }
-            // Z/m (x) Z/n = Z/gcd(m,n); gcd 1 contributes nothing
-            for t1 in &hp.torsion {
-                for t2 in &hq.torsion {
-                    let g = gcd(*t1, *t2);
+            for &t1 in &hp.torsion {
+                for &t2 in &hq.torsion {
+                    let g = gcd(t1, t2);
                     if g > 1 {
-                        torsion.push(g);
+                        repeat(&mut torsion, &[g], 1)?;
                     }
                 }
             }
         }
     }
+    torsion.sort_unstable();
 
-    // Tor part: ⊕_{p+q=n-1} Tor(H_p(X), H_q(Y))
-    if n > 0 {
-        for p in 0..n {
-            let q = n - 1 - p;
-            let hp = hom_x.iter().find(|h| h.dimension == p);
-            let hq = hom_y.iter().find(|h| h.dimension == q);
-
-            if let (Some(hp), Some(hq)) = (hp, hq) {
-                // Tor(Z/m, Z/n) = Z/gcd(m,n)
-                for t1 in &hp.torsion {
-                    for t2 in &hq.torsion {
-                        let g = gcd(*t1, *t2);
-                        if g > 1 {
-                            torsion.push(g);
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    HomologyGroup {
+    Ok(HomologyGroup {
         dimension: n,
         free_rank,
         torsion,
-    }
+    })
 }
 
-/// Compute all Künneth homology groups for X × Y.
 pub fn kunneth_all(
     hom_x: &[HomologyGroup],
     hom_y: &[HomologyGroup],
     max_n: usize,
-) -> Vec<HomologyGroup> {
+) -> Result<Vec<HomologyGroup>, String> {
+    if max_n > MAX_SIDE {
+        return Err(format!("degrees are limited to {MAX_SIDE}"));
+    }
     (0..=max_n).map(|n| kunneth(hom_x, hom_y, n)).collect()
 }
 
 fn gcd(a: i64, b: i64) -> i64 {
-    let (mut a, mut b) = (a.abs(), b.abs());
+    let (mut a, mut b) = (a.unsigned_abs(), b.unsigned_abs());
     while b != 0 {
         let t = b;
         b = a % b;
         a = t;
     }
-    a
+    i64::try_from(a).unwrap_or(0)
 }
 
 /// Compute cohomology with Z/2 coefficients from a chain complex.
-pub fn cohomology_z2(complex: &ChainComplex, n: usize) -> CohomologyGroup {
-    // Universal coefficient: 0 -> Ext(H_{n-1}, Z/2) -> H^n(;Z/2)
-    //   -> Hom(H_n, Z/2) -> 0. Hom(Z/m, Z/2) and Ext(Z/m, Z/2) are
-    //   Z/2 when m is even and 0 when m is odd.
-    let hom = complex.homology(n);
-    let hom_prev = if n == 0 {
-        HomologyGroup {
-            dimension: 0,
-            free_rank: 0,
-            torsion: vec![],
-        }
-    } else {
-        complex.homology(n - 1)
+/// H^n with Z/2 coefficients. By the universal coefficient theorem its rank is
+/// the free rank of H_n plus the even torsion summands of H_n and H_{n-1}.
+pub fn cohomology_z2(complex: &ChainComplex, n: usize) -> Result<CohomologyGroup, String> {
+    let even = |h: &HomologyGroup| h.torsion.iter().filter(|&&t| t % 2 == 0).count() as i64;
+    let hom = complex.homology(n)?;
+    let below = match n {
+        0 => 0,
+        _ => even(&complex.homology(n - 1)?),
     };
-    let even = |t: &Vec<i64>| t.iter().filter(|&&m| m % 2 == 0).count() as i64;
-    CohomologyGroup {
+    Ok(CohomologyGroup {
         dimension: n,
-        free_rank: hom.free_rank + even(&hom.torsion) + even(&hom_prev.torsion),
+        free_rank: hom.free_rank + even(&hom) + below,
         torsion: vec![],
-    }
+    })
 }
 
 #[cfg(test)]
@@ -244,8 +255,8 @@ mod tests {
     fn test_cohomology_s1() {
         let s1 = simplicial::circle();
         let cc = s1.chain_complex();
-        let h0 = cc.homology(0);
-        let h1 = cc.homology(1);
+        let h0 = cc.homology(0).unwrap();
+        let h1 = cc.homology(1).unwrap();
         let coh0 = cohomology_from_homology(
             &h0,
             &HomologyGroup {
@@ -263,8 +274,8 @@ mod tests {
     fn test_cohomology_s2() {
         let s2 = simplicial::sphere_2();
         let cc = s2.chain_complex();
-        let h2 = cc.homology(2);
-        let h1 = cc.homology(1);
+        let h2 = cc.homology(2).unwrap();
+        let h1 = cc.homology(1).unwrap();
         let coh2 = cohomology_from_homology(&h2, &h1);
         assert_eq!(coh2.free_rank, 1);
     }
@@ -284,7 +295,7 @@ mod tests {
                 torsion: vec![],
             },
         ];
-        let result = kunneth_all(&hom_s1, &hom_s1, 2);
+        let result = kunneth_all(&hom_s1, &hom_s1, 2).unwrap();
         assert_eq!(result[0].free_rank, 1); // H_0 = Z
         assert_eq!(result[1].free_rank, 2); // H_1 = Z²
         assert_eq!(result[2].free_rank, 1); // H_2 = Z
@@ -322,7 +333,7 @@ mod tests {
                 torsion: vec![],
             },
         ];
-        let result = kunneth_all(&hom_s1, &hom_s2, 3);
+        let result = kunneth_all(&hom_s1, &hom_s2, 3).unwrap();
         assert_eq!(result[0].free_rank, 1);
         assert_eq!(result[1].free_rank, 1);
         assert_eq!(result[2].free_rank, 1);
@@ -333,7 +344,7 @@ mod tests {
     fn test_cup_product_creation() {
         let cp = CupProduct::new(1, 1, DMatrix::from_row_slice(1, 1, &[1]));
         assert_eq!(cp.target_dim, 2);
-        let result = cp.compute(&[1], &[1]);
+        let result = cp.compute(&[1], &[1]).unwrap();
         assert_eq!(result, vec![1]);
     }
 
@@ -341,7 +352,7 @@ mod tests {
     fn test_cohomology_z2() {
         let s1 = simplicial::circle();
         let cc = s1.chain_complex();
-        let coh0 = cohomology_z2(&cc, 0);
+        let coh0 = cohomology_z2(&cc, 0).unwrap();
         assert_eq!(coh0.free_rank, 1);
     }
 
@@ -349,11 +360,11 @@ mod tests {
     fn test_cohomology_rp2() {
         let rp2 = cw_complex::cw_rp2();
         let cc = rp2.chain_complex();
-        let h1 = cc.homology(1);
+        let h1 = cc.homology(1).unwrap();
         // H_1(RP²) = Z/2, so H^1(RP²;Z) = Hom(Z/2, Z) ⊕ Ext(Z, Z) = 0 + 0 = 0
         // Actually by UCT: H^1 = Hom(H_1, Z) ⊕ Ext(H_0, Z) = Hom(Z/2, Z) ⊕ Ext(Z, Z) = 0
         // H^2 = Hom(H_2, Z) ⊕ Ext(H_1, Z) = 0 ⊕ Ext(Z/2, Z) = Z/2
-        let coh2 = cohomology_from_homology(&cc.homology(2), &h1);
+        let coh2 = cohomology_from_homology(&cc.homology(2).unwrap(), &h1);
         assert!(coh2.torsion.contains(&2));
     }
 }

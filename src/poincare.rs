@@ -1,7 +1,6 @@
 //! Poincaré duality: H^k(M) ≅ H_{n-k}(M) for closed orientable n-manifolds.
 
-use crate::chain_complex::HomologyGroup;
-use crate::cohomology::{cohomology_from_homology, CohomologyGroup};
+use crate::chain_complex::{HomologyGroup, MAX_SIDE};
 use serde::{Deserialize, Serialize};
 
 /// Result of Poincaré duality check.
@@ -17,71 +16,50 @@ pub struct PoincareDualityResult {
 
 /// Check Poincaré duality for an n-dimensional closed orientable manifold.
 /// Verifies that H^k ≅ H_{n-k} for all k.
+/// Compare H^k (from the universal coefficient theorem) with H_{n-k}, ranks and
+/// torsion, for k in 0..=n. Every degree 0..=n must be given exactly once.
+/// Passing means the groups are consistent with duality, not that they come
+/// from a closed orientable manifold.
 pub fn check_poincare_duality(homology: &[HomologyGroup], n: usize) -> PoincareDualityResult {
-    let cohomology: Vec<CohomologyGroup> = all_cohomology_from_homology(homology);
-    let mut holds = true;
-    let mut details = Vec::new();
-
-    for k in 0..=n {
-        let h_nk = homology.iter().find(|h| h.dimension == n - k);
-        let coh_k = cohomology.get(k);
-
-        match (h_nk, coh_k) {
-            (Some(h), Some(c)) => {
-                let match_rank = h.free_rank == c.free_rank;
-                if !match_rank {
-                    holds = false;
-                    details.push(format!(
-                        "k={}: H^{} has rank {}, H_{} has rank {}",
-                        k,
-                        k,
-                        c.free_rank,
-                        n - k,
-                        h.free_rank
-                    ));
-                }
-            }
-            _ => {
-                // Missing data - skip
-            }
-        }
-    }
-
-    PoincareDualityResult {
+    let done = |holds, details: String| PoincareDualityResult {
         holds,
         dimension: n,
-        details: if details.is_empty() {
-            "Poincaré duality verified: H^k ≅ H_{n-k} for all k".into()
-        } else {
-            details.join("; ")
-        },
+        details,
+    };
+    if n > MAX_SIDE || homology.len() > MAX_SIDE {
+        return done(false, "not checked: over the size limit".into());
     }
-}
-
-/// Compute cohomology groups from homology (helper).
-fn all_cohomology_from_homology(homology: &[HomologyGroup]) -> Vec<CohomologyGroup> {
-    let mut result = Vec::new();
-    for (i, h) in homology.iter().enumerate() {
-        let h_prev = if i > 0 {
-            homology.get(i - 1).cloned().unwrap_or(HomologyGroup {
-                dimension: 0,
-                free_rank: 0,
-                torsion: vec![],
-            })
-        } else {
-            HomologyGroup {
-                dimension: 0,
-                free_rank: 0,
-                torsion: vec![],
-            }
+    let mut by_degree = Vec::new();
+    for k in 0..=n {
+        let mut found = homology.iter().filter(|h| h.dimension == k);
+        let (Some(h), None) = (found.next(), found.next()) else {
+            return done(false, format!("not checked: need exactly one H_{k}"));
         };
-        result.push(cohomology_from_homology(h, &h_prev));
+        let mut torsion = h.torsion.clone();
+        torsion.sort_unstable();
+        by_degree.push((h.free_rank, torsion));
     }
-    result
+    if homology.iter().any(|h| h.dimension > n && !h.is_trivial()) {
+        return done(false, format!("there is homology above degree {n}"));
+    }
+    let mut problems = Vec::new();
+    for k in 0..=n {
+        let cohomology_torsion = if k == 0 { &[][..] } else { &by_degree[k - 1].1 };
+        let (rank, torsion) = &by_degree[n - k];
+        if by_degree[k].0 != *rank || cohomology_torsion != torsion.as_slice() {
+            problems.push(format!("H^{k} and H_{} differ", n - k));
+        }
+    }
+    if problems.is_empty() {
+        done(
+            true,
+            "consistent with Poincaré duality: H^k and H_{n-k} agree".into(),
+        )
+    } else {
+        done(false, problems.join("; "))
+    }
 }
 
-/// Verify Poincaré duality for S^n (n-sphere).
-/// H^0 ≅ H_n = Z, H^n ≅ H_0 = Z, all others are 0 ≅ 0.
 pub fn verify_poincare_s2() -> PoincareDualityResult {
     let homology = vec![
         HomologyGroup {
@@ -155,33 +133,14 @@ pub fn verify_poincare_s3() -> PoincareDualityResult {
 
 /// Verify Poincaré duality for S^n for arbitrary n.
 pub fn verify_poincare_sn(n: usize) -> PoincareDualityResult {
-    let mut homology = Vec::new();
-    for k in 0..=n {
-        let rank = if k == 0 || k == n { 1 } else { 0 };
-        homology.push(HomologyGroup {
+    let homology: Vec<HomologyGroup> = (0..=n.min(MAX_SIDE))
+        .map(|k| HomologyGroup {
             dimension: k,
-            free_rank: rank,
+            free_rank: i64::from(k == 0) + i64::from(k == n),
             torsion: vec![],
-        });
-    }
+        })
+        .collect();
     check_poincare_duality(&homology, n)
-}
-
-/// Compute the intersection form of a 4k-dimensional manifold.
-pub fn intersection_form(betti_2k: usize) -> IntersectionForm {
-    IntersectionForm {
-        rank: betti_2k,
-        signature: betti_2k as i64, // Positive definite for CP^2
-    }
-}
-
-/// Intersection form of a 4k-dimensional manifold.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct IntersectionForm {
-    /// Rank (middle Betti number).
-    pub rank: usize,
-    /// Signature.
-    pub signature: i64,
 }
 
 #[cfg(test)]
@@ -216,13 +175,6 @@ mod tests {
     fn test_poincare_s5() {
         let result = verify_poincare_sn(5);
         assert!(result.holds);
-    }
-
-    #[test]
-    fn test_intersection_form() {
-        let form = intersection_form(1);
-        assert_eq!(form.rank, 1);
-        assert_eq!(form.signature, 1);
     }
 
     #[test]
