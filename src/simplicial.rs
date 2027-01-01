@@ -129,7 +129,7 @@ impl SimplicialComplex {
     }
 
     /// Build the boundary matrix for dimension n+1 -> n.
-    /// boundary_maps[n] represents d_{n+1}: C_{n+1} -> C_n.
+    /// boundary_maps\[n\] represents d_{n+1}: C_{n+1} -> C_n.
     fn boundary_matrix(&self, dim: usize) -> DMatrix<i64> {
         // Boundary map d_{dim+1}: C_{dim+1} -> C_{dim}
         let targets = self.simplices_of_dim(dim);

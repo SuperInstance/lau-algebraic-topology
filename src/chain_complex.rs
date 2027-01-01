@@ -13,7 +13,7 @@ pub type ZMatrix = DMatrix<Z>;
 /// A chain complex over Z.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ChainComplex {
-    /// Boundary matrices: boundary_maps[k] is d_{k+1}: C_{k+1} -> C_k.
+    /// Boundary matrices: boundary_maps\[k\] is d_{k+1}: C_{k+1} -> C_k.
     pub boundary_maps: Vec<ZMatrix>,
     /// Rank (number of generators) at each dimension.
     pub ranks: Vec<usize>,
@@ -254,6 +254,8 @@ impl ChainComplex {
         Ok(Some(mat))
     }
 
+    /// Homology group H_n = ker(d_n) / im(d_{n+1}), where
+    /// boundary_maps\[k\] is d_{k+1}: C_{k+1} -> C_k and d_0 = 0.
     /// An error if the maps next to degree `n` have the wrong shape, do not
     /// compose to zero, or the computation leaves `i64`.
     pub fn homology(&self, n: usize) -> Result<HomologyGroup, String> {

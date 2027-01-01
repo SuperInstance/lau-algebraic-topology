@@ -118,7 +118,7 @@ pub struct CohomologyRing {
 
 impl CohomologyRing {
     /// Compute the cup product ring of RP².
-    /// H*(RP²; Z/2) = Z/2[a]/(a³) where a ∈ H^1.
+    /// H*(RP²; Z/2) = Z/2\[a\]/(a³) where a ∈ H^1.
     pub fn ring_rp2_z2() -> Self {
         let groups = vec![
             CohomologyGroup {
